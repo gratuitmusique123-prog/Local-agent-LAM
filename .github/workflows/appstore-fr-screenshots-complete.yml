@@ -84,7 +84,7 @@ jobs:
           ds=json.loads(subprocess.check_output(["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
           rs=json.loads(subprocess.check_output(["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
           def latest(platform):
-              a=[r for r in rs if platform in r["identifier"] and r.get("isAvailable",True)]
+              a=[r for r in rs if platform in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]]
               if not a: raise SystemExit("Missing runtime "+platform)
               return sorted(a,key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
           ios=latest("iOS"); watchos=latest("watchOS"); phones={}
