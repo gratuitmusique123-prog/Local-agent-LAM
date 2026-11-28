@@ -103,12 +103,24 @@ jobs:
               f.write("SIM_WATCH="+watch+"\n")
           PY
           python3 - <<'PY'
-          import json, os, subprocess
+          import concurrent.futures, json, os, subprocess
           d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json")))
-          for u in list(d["phones"].values())+[d["watch"]]:
-              subprocess.check_call(["xcrun","simctl","boot",u])
-              subprocess.check_call(["xcrun","simctl","bootstatus",u,"-b"],timeout=300)
-              subprocess.run(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],check=False)
+          devices=list(d["phones"].values())+[d["watch"]]
+          def run(cmd, timeout):
+              return subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              boots=list(pool.map(lambda u: run(["xcrun","simctl","boot",u],90),devices))
+          for u,r in zip(devices,boots):
+              if r.returncode and "already booted" not in (r.stderr+r.stdout).lower():
+                  raise SystemExit(f"simctl boot failed for {u}: {r.stderr[-1200:]}")
+          def wait_boot(u):
+              r=run(["xcrun","simctl","bootstatus",u,"-b"],360)
+              if r.returncode: raise RuntimeError(f"bootstatus failed for {u}: {r.stderr[-1200:]}")
+              return u
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              for u in pool.map(wait_boot,devices): print("Boot complete:",u)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(lambda u: run(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],60),devices))
           for u in d["phones"].values(): subprocess.check_call(["xcrun","simctl","install",u,os.environ["IOS_APP"]])
           subprocess.check_call(["xcrun","simctl","install",d["watch"],os.environ["WATCH_APP"]])
           PY
