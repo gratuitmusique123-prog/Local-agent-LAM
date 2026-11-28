@@ -145,7 +145,35 @@ jobs:
           runtimes = [r for r in runtimes if "iOS" in r.get("identifier", "") and r.get("isAvailable", True)]
           if not runtimes:
               raise SystemExit("No iOS simulator runtime available")
-          runtime = max(runtimes, key=lambda r: tuple(map(int, re.findall(r"\d+", r.get("version", ""))[:3])))["identifier"]
+          def runtime_version(runtime):
+              return tuple(map(int, re.findall(r"\d+", runtime.get("version", ""))[:3]))
+
+          def create_compatible_device(major, device):
+              identifier = device["identifier"]
+              # General-purpose iOS runtimes first; device-specific images can
+              # share the same version while being incompatible with this model.
+              def is_generic(runtime):
+                  return bool(re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+(?:-\d+)*", runtime["identifier"]))
+              ordered = sorted(runtimes, key=lambda r: (is_generic(r), runtime_version(r)), reverse=True)
+              errors = []
+              for runtime in ordered:
+                  supported = runtime.get("supportedDeviceTypes") or []
+                  supported_ids = {d.get("identifier") if isinstance(d, dict) else d for d in supported}
+                  if supported_ids and identifier not in supported_ids:
+                      print(f"Skipping incompatible runtime metadata: {runtime['identifier']} for {device['name']}", flush=True)
+                      continue
+                  try:
+                      result = simctl("create", f"LAM-iPhone-{major}-{os.environ['GITHUB_RUN_ID']}",
+                                      identifier, runtime["identifier"], timeout=90)
+                      matches = re.findall(r"(?mi)^[ \t]*([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})[ \t]*$", result)
+                      if not matches:
+                          raise RuntimeError(f"No simulator UUID returned: {result}")
+                      print(f"Selected {runtime['identifier']} for {device['name']}", flush=True)
+                      return matches[-1]
+                  except RuntimeError as exc:
+                      errors.append(str(exc))
+                      print(f"::warning::Runtime {runtime['identifier']} rejected for {device['name']}; trying next", flush=True)
+              raise RuntimeError(f"No compatible installed iOS runtime for {device['name']}: " + "; ".join(errors))
           preferred = {"18": "iPhone 18 Pro", "16": "iPhone 16", "14": "iPhone 14 Pro"}
           output = Path("appstore-screenshots/fr-FR")
           failures = []
@@ -157,11 +185,7 @@ jobs:
                   choices = [d for d in devices if d["name"] == model]
                   if not choices:
                       raise RuntimeError(f"Required simulator unavailable: {model}")
-                  udid = simctl("create", f"LAM-iPhone-{major}-{os.environ['GITHUB_RUN_ID']}",
-                                 choices[0]["identifier"], runtime, timeout=90)
-                  udid = udid.splitlines()[-1].strip()
-                  if not re.fullmatch(r"[0-9A-Fa-f-]{36}", udid):
-                      raise RuntimeError(f"Unexpected simulator identifier: {udid}")
+                  udid = create_compatible_device(major, choices[0])
                   remember(major, udid)
                   simctl("boot", udid, timeout=120)
                   simctl("bootstatus", udid, "-b", timeout=300, attempts=2)
