@@ -64,7 +64,7 @@ jobs:
           p.write_text(s)
           PY
           xcodebuild -project SarahIA/SarahIA.xcodeproj -scheme SarahIA -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=1102 SWIFT_TREAT_WARNINGS_AS_ERRORS=NO build | tee "$RUNNER_TEMP/build.log"
-          xcodebuild -project SarahIA/SarahIA.xcodeproj -target SarahiaWatch -configuration Debug -sdk watchsimulator -destination 'generic/platform=watchOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=1102 SWIFT_TREAT_WARNINGS_AS_ERRORS=NO build | tee "$RUNNER_TEMP/watch-build.log"
+          # The iOS scheme already builds and embeds the Watch simulator product.
           echo "IOS_APP=$(find "$RUNNER_TEMP/DerivedData" -name SarahIA.app -type d -print -quit)" >> "$GITHUB_ENV"
           echo "WATCH_APP=$(find "$RUNNER_TEMP/DerivedData" -path '*SarahiaWatch.app' -type d -print -quit)" >> "$GITHUB_ENV"
       - name: Installer Maestro
