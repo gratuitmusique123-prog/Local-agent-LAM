@@ -91,7 +91,7 @@ jobs:
           for n in ("18","16","14"):
               a=[d for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"])]
               if not a: raise SystemExit("Missing iPhone "+n)
-              phones[n]=subprocess.check_output(["xcrun","simctl","create","LAM-iPhone-"+n,d["identifier"],ios],text=True).strip()
+              phones[n]=subprocess.check_output(["xcrun","simctl","create","LAM-iPhone-"+n,a[0]["identifier"],ios],text=True).strip()
           w=[d for d in ds if d["name"].startswith("Apple Watch") and ("46mm" in d["name"] or "49mm" in d["name"])]
           if not w: w=[d for d in ds if d["name"].startswith("Apple Watch")]
           if not w: raise SystemExit("Missing Apple Watch simulator")
