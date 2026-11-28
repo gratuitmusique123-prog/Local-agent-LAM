@@ -1,0 +1,231 @@
+name: App Store France — captures variées iPhone et Apple Watch
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_app_store:
+        description: Upload des captures françaises (sans soumettre la version)
+        required: true
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: appstore-fr-screenshots-complete
+  cancel-in-progress: true
+jobs:
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - name: Préparer sources et construire les simulateurs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/restore_website_voice_bridge.py
+          python3 .github/scripts/inject_ui_test_ids.py
+          cat > SarahIA/SarahIA/Services/WhisperService.swift <<'SWIFT'
+          import Foundation
+          import AVFoundation
+          import Combine
+          @available(iOS 13.0, *)
+          public final class WhisperService: ObservableObject {
+              public static let shared = WhisperService()
+              @Published public private(set) var isRecording = false
+              @Published public private(set) var isTranscribing = false
+              @Published public private(set) var currentText = ""
+              @Published public private(set) var micEnergyLevel: Float = 0
+              @Published public private(set) var isModelReady = true
+              @Published public private(set) var isModelLoading = false
+              @Published public private(set) var lastError: String? = nil
+              public var onPartialTranscription: ((String) -> Void)?
+              public var onFinalTranscription: ((String) -> Void)?
+              public var onVoiceActivity: (() -> Void)?
+              private init() {}
+              public func prepareModel() {}
+              public func requestAuthorization(completion: @escaping (Bool) -> Void) { completion(true) }
+              public func startRecording(autoFinalizeOnSilence: Bool = true) { isRecording = true }
+              public func stopRecordingAndTranscribe(completion: ((String?) -> Void)? = nil) { isRecording = false; completion?(nil) }
+              public func stopRecordingWithoutTranscription() { isRecording = false }
+              public func startTranscription() { startRecording() }
+              public func stopTranscription() { stopRecordingAndTranscribe() }
+              public func appendAudioBuffer(_ buffer: AVAudioPCMBuffer) {}
+              public func reset() { isRecording = false; isTranscribing = false; currentText = "" }
+          }
+          SWIFT
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("SarahIA/SarahIA.xcodeproj/project.pbxproj")
+          s = p.read_text()
+          s, a = re.subn(r'\s*"-framework",\s*whisper,', '', s)
+          s, b = re.subn(r'\s*"-framework",\s*llama,', '', s)
+          if a != 2 or b != 2: raise SystemExit(f"Unexpected simulator linker entries whisper={a} llama={b}")
+          p.write_text(s)
+          PY
+          xcodebuild -project SarahIA/SarahIA.xcodeproj -scheme SarahIA -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=1102 SWIFT_TREAT_WARNINGS_AS_ERRORS=NO build | tee "$RUNNER_TEMP/build.log"
+          xcodebuild -project SarahIA/SarahIA.xcodeproj -target SarahiaWatch -configuration Debug -sdk watchsimulator -destination 'generic/platform=watchOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=1102 SWIFT_TREAT_WARNINGS_AS_ERRORS=NO build | tee "$RUNNER_TEMP/watch-build.log"
+          echo "IOS_APP=$(find "$RUNNER_TEMP/DerivedData" -name SarahIA.app -type d -print -quit)" >> "$GITHUB_ENV"
+          echo "WATCH_APP=$(find "$RUNNER_TEMP/DerivedData" -path '*SarahiaWatch.app' -type d -print -quit)" >> "$GITHUB_ENV"
+      - name: Installer Maestro
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -Ls https://get.maestro.mobile.dev | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
+      - name: Créer et démarrer iPhone et Apple Watch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p appstore-screenshots/fr-FR
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          ds=json.loads(subprocess.check_output(["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
+          rs=json.loads(subprocess.check_output(["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
+          def latest(platform):
+              a=[r for r in rs if platform in r["identifier"] and r.get("isAvailable",True)]
+              if not a: raise SystemExit("Missing runtime "+platform)
+              return sorted(a,key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
+          ios=latest("iOS"); watchos=latest("watchOS"); phones={}
+          for n in ("18","16","14"):
+              a=[d for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"])]
+              if not a: raise SystemExit("Missing iPhone "+n)
+              phones[n]=subprocess.check_output(["xcrun","simctl","create","LAM-iPhone-"+n,d["identifier"],ios],text=True).strip()
+          w=[d for d in ds if d["name"].startswith("Apple Watch") and ("46mm" in d["name"] or "49mm" in d["name"])]
+          if not w: w=[d for d in ds if d["name"].startswith("Apple Watch")]
+          if not w: raise SystemExit("Missing Apple Watch simulator")
+          watch=subprocess.check_output(["xcrun","simctl","create","LAM-Watch",sorted(w,key=lambda d:d["name"],reverse=True)[0]["identifier"],watchos],text=True).strip()
+          subprocess.check_call(["xcrun","simctl","pair",watch,phones["18"]])
+          json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
+          with open(os.environ["GITHUB_ENV"],"a") as f:
+              for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
+              f.write("SIM_WATCH="+watch+"\n")
+          PY
+          python3 - <<'PY'
+          import json, os, subprocess
+          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json")))
+          for u in list(d["phones"].values())+[d["watch"]]:
+              subprocess.check_call(["xcrun","simctl","boot",u])
+              subprocess.check_call(["xcrun","simctl","bootstatus",u,"-b"],timeout=300)
+              subprocess.run(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],check=False)
+          for u in d["phones"].values(): subprocess.check_call(["xcrun","simctl","install",u,os.environ["IOS_APP"]])
+          subprocess.check_call(["xcrun","simctl","install",d["watch"],os.environ["WATCH_APP"]])
+          PY
+      - name: Capturer différentes pages réelles
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/settings.yaml" <<'YAML'
+          appId: com.localagentllm.apple
+          ---
+          - launchApp:
+              clearState: true
+          - tapOn:
+              id: "sarah.menu.button"
+          - tapOn:
+              id: "sarah.settings.button"
+          - assertVisible: "Réglages"
+          YAML
+          cat > "$RUNNER_TEMP/about.yaml" <<'YAML'
+          appId: com.localagentllm.apple
+          ---
+          - launchApp:
+              clearState: true
+          - tapOn:
+              id: "sarah.menu.button"
+          - tapOn:
+              id: "sarah.settings.button"
+          - tapOn: "À propos"
+          - assertVisible: "Version"
+          YAML
+          cat > "$RUNNER_TEMP/tools.yaml" <<'YAML'
+          appId: com.localagentllm.apple
+          ---
+          - launchApp:
+              clearState: true
+          - tapOn:
+              id: "sarah.agent.menu"
+          - tapOn: "Outils"
+          - assertVisible: "Traduction en direct"
+          - assertVisible: "Vision & OCR"
+          YAML
+          maestro --device "$SIM_18" test "$RUNNER_TEMP/settings.yaml"
+          xcrun simctl io "$SIM_18" screenshot appstore-screenshots/fr-FR/01-iPhone-18-Reglages.png
+          maestro --device "$SIM_16" test "$RUNNER_TEMP/about.yaml"
+          xcrun simctl io "$SIM_16" screenshot appstore-screenshots/fr-FR/02-iPhone-16-A-propos.png
+          maestro --device "$SIM_14" test "$RUNNER_TEMP/tools.yaml"
+          xcrun simctl io "$SIM_14" screenshot appstore-screenshots/fr-FR/03-iPhone-14-Outils.png
+          xcrun simctl launch "$SIM_18" com.localagentllm.apple
+          sleep 10
+          xcrun simctl io "$SIM_18" screenshot appstore-screenshots/fr-FR/04-iPhone-18-Accueil.png
+          xcrun simctl launch "$SIM_WATCH" com.localagentllm.apple.watchkitapp
+          sleep 15
+          xcrun simctl io "$SIM_WATCH" screenshot appstore-screenshots/fr-FR/05-Apple-Watch-Accueil.png
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          files=sorted(Path("appstore-screenshots/fr-FR").glob("*.png"))
+          if len(files)<5: raise SystemExit("Missing screenshot(s)")
+          for p in files: print(p.name,subprocess.check_output(["sips","-g","pixelWidth","-g","pixelHeight",str(p)],text=True).splitlines()[-2:])
+          if not any("Watch" in p.name for p in files): raise SystemExit("Missing Apple Watch screenshot")
+          PY
+      - name: Archiver les captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Local-Agent-LAM-App-Store-France-iPhone-Watch
+          path: appstore-screenshots/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Éteindre les simulateurs
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"simulators.json"
+          if p.exists():
+              d=json.load(open(p))
+              for u in list(d["phones"].values())+[d["watch"]]:
+                  subprocess.run(["xcrun","simctl","shutdown",u],check=False)
+                  subprocess.run(["xcrun","simctl","delete",u],check=False)
+          PY
+  upload:
+    needs: capture
+    if: inputs.upload_to_app_store
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Local-Agent-LAM-App-Store-France-iPhone-Watch
+          path: appstore-screenshots
+      - name: Vérifier la clé App Store Connect
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            test -n "$(printenv "$n")" || { echo "::error::Missing secret $n"; exit 1; }
+          done
+      - name: Installer Fastlane et préparer la clé
+        run: |
+          gem install fastlane --no-document
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          key=os.environ["APP_STORE_CONNECT_PRIVATE_KEY"]
+          if "BEGIN PRIVATE KEY" not in key: key=base64.b64decode(key).decode()
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"asc-api-key.json"
+          p.write_text(json.dumps({"key_id":os.environ["APP_STORE_CONNECT_KEY_ID"],"issuer_id":os.environ["APP_STORE_CONNECT_ISSUER_ID"],"key":key,"in_house":False}))
+          PY
+      - name: Remplacer les captures françaises de la version 3.1.0
+        env:
+          ASC_KEY_PATH: ${{ runner.temp }}/asc-api-key.json
+        run: |
+          set -euo pipefail
+          : > Deliverfile
+          fastlane deliver --api_key_path "$ASC_KEY_PATH" --app_identifier com.localagentllm.apple --app_version 3.1.0 --platform ios --screenshots_path appstore-screenshots --skip_metadata true --skip_binary_upload true --skip_app_version_update true --submit_for_review false --overwrite_screenshots true --force true
