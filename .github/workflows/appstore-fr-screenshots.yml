@@ -1,6 +1,10 @@
 name: App Store France — iPhone screenshots
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/appstore-fr-screenshots.yml'
   workflow_dispatch:
     inputs:
       upload_to_app_store:
@@ -86,63 +90,113 @@ jobs:
           test -n "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
 
-      - name: Boot three simulators and capture screenshots
+      - name: Capture each iPhone independently
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p appstore-screenshots/fr-FR
           python3 - <<'PY'
-          import json, os, re, subprocess
-          devices = json.loads(subprocess.check_output(["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
-          selected = {}
+          import json, os, re, struct, subprocess, time
+          from pathlib import Path
+
+          def simctl(*args, timeout=120, attempts=1):
+              command = ["xcrun", "simctl", *map(str, args)]
+              for attempt in range(1, attempts + 1):
+                  print(f"+ {' '.join(command)} (attempt {attempt}/{attempts})", flush=True)
+                  try:
+                      result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
+                                              stderr=subprocess.STDOUT, timeout=timeout)
+                      if result.stdout:
+                          print(result.stdout, end="", flush=True)
+                      if result.returncode == 0:
+                          return result.stdout.strip()
+                      error = f"exit status {result.returncode}"
+                  except subprocess.TimeoutExpired:
+                      error = f"timeout after {timeout}s"
+                  if attempt < attempts:
+                      time.sleep(5)
+              raise RuntimeError(f"{' '.join(command)}: {error}")
+
+          def capture(udid, target):
+              temporary = target.with_name(target.stem + ".tmp.png")
+              try:
+                  simctl("io", udid, "screenshot", temporary, timeout=60, attempts=2)
+                  with temporary.open("rb") as f:
+                      header = f.read(24)
+                  if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+                      raise RuntimeError("Invalid PNG header")
+                  width, height = struct.unpack(">II", header[16:24])
+                  if width < 1000 or height < 2000 or height <= width:
+                      raise RuntimeError(f"Unexpected portrait image dimensions: {width}x{height}")
+                  # Replace only after a new capture has succeeded.
+                  temporary.replace(target)
+                  print(f"Saved {target}: {width}x{height}", flush=True)
+              finally:
+                  temporary.unlink(missing_ok=True)
+
+          def remember(major, value):
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  env.write(f"SIM_{major}={value}\n")
+
+          devices = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devicetypes", "--json"], timeout=60))["devicetypes"]
+          runtimes = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "runtimes", "--json"], timeout=60))["runtimes"]
+          runtimes = [r for r in runtimes if "iOS" in r.get("identifier", "") and r.get("isAvailable", True)]
+          if not runtimes:
+              raise SystemExit("No iOS simulator runtime available")
+          runtime = max(runtimes, key=lambda r: tuple(map(int, re.findall(r"\d+", r.get("version", ""))[:3])))["identifier"]
           preferred = {"18": "iPhone 18 Pro", "16": "iPhone 16", "14": "iPhone 14 Pro"}
-          for major in ("18","16","14"):
-              choices = [d for d in devices if re.match(rf"^iPhone {major}(?:\D|$)", d["name"])]
-              if not choices: raise SystemExit(f"No iPhone {major} simulator type available")
-              choices.sort(key=lambda d: (d["name"] != preferred[major], d["name"]))
-              selected[major] = choices[0]
-          runtimes = json.loads(subprocess.check_output(["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
-          runtimes = [r for r in runtimes if "iOS" in r.get("identifier","") and r.get("isAvailable",True)]
-          if not runtimes: raise SystemExit("No iOS simulator runtime available")
-          runtime = sorted(runtimes, key=lambda r: tuple(map(int,re.findall(r"\d+",r.get("version",""))[:3])), reverse=True)[0]["identifier"]
-          created = []
-          for major, device in selected.items():
-              udid = subprocess.check_output(["xcrun","simctl","create",f"LAM-iPhone-{major}-{os.environ['GITHUB_RUN_ID']}",device["identifier"],runtime],text=True).strip()
-              with open(os.environ["GITHUB_ENV"],"a") as env: env.write(f"SIM_{major}={udid}\n")
-              created.append({"major": major, "udid": udid})
-              print(f"Created {device['name']}: {udid}")
-          with open(os.path.join(os.environ["RUNNER_TEMP"], "simulators.json"), "w") as state:
-              json.dump(created, state)
-          PY
-          python3 - <<'PY'
-          import json, os, subprocess, time
-
-          def simctl(*args, timeout=300):
-              command = ["xcrun", "simctl", *args]
-              print("+", " ".join(command), flush=True)
-              result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, timeout=timeout)
-              if result.stdout:
-                  print(result.stdout, end="", flush=True)
-              if result.returncode:
-                  raise SystemExit(result.returncode)
-
-          with open(os.path.join(os.environ["RUNNER_TEMP"], "simulators.json")) as state:
-              devices = [(item["major"], item["udid"]) for item in json.load(state)]
-          for major, udid in devices:
-              simctl("boot", udid, timeout=120)
-              simctl("bootstatus", udid, "-b", timeout=300)
-              simctl("status_bar", udid, "override", "--time", "9:41", "--dataNetwork", "wifi",
-                     "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active",
-                     "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100", timeout=60)
-              simctl("install", udid, os.environ["APP_PATH"], timeout=240)
-              simctl("launch", udid, "com.localagentllm.apple", timeout=120)
-
-          # Keep the three requested device sizes booted together for the capture.
-          time.sleep(12)
-          for major, udid in devices:
-              simctl("io", udid, "screenshot",
-                    f"appstore-screenshots/fr-FR/LocalAgentLAM-iPhone-{major}.png", timeout=60)
+          output = Path("appstore-screenshots/fr-FR")
+          failures = []
+          # Boot, launch and save one device before starting the next one.
+          for major, model in preferred.items():
+              udid = None
+              target = output / f"LocalAgentLAM-iPhone-{major}.png"
+              try:
+                  choices = [d for d in devices if d["name"] == model]
+                  if not choices:
+                      raise RuntimeError(f"Required simulator unavailable: {model}")
+                  udid = simctl("create", f"LAM-iPhone-{major}-{os.environ['GITHUB_RUN_ID']}",
+                                 choices[0]["identifier"], runtime, timeout=90)
+                  udid = udid.splitlines()[-1].strip()
+                  if not re.fullmatch(r"[0-9A-Fa-f-]{36}", udid):
+                      raise RuntimeError(f"Unexpected simulator identifier: {udid}")
+                  remember(major, udid)
+                  simctl("boot", udid, timeout=120)
+                  simctl("bootstatus", udid, "-b", timeout=300, attempts=2)
+                  simctl("install", udid, os.environ["APP_PATH"], timeout=180, attempts=2)
+                  simctl("launch", "--terminate-running-process", udid, "com.localagentllm.apple",
+                         "-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR", timeout=120, attempts=2)
+                  time.sleep(12)
+                  # Always retain a real screenshot before attempting cosmetic changes.
+                  capture(udid, target)
+                  try:
+                      simctl("status_bar", udid, "override", "--time", "9:41", "--dataNetwork", "wifi",
+                             "--wifiMode", "active", "--wifiBars", "3", "--cellularMode", "active",
+                             "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100",
+                             timeout=20)
+                      time.sleep(2)
+                      capture(udid, target)
+                  except Exception as exc:
+                      print(f"::warning::{model}: optional status bar adjustment failed; original PNG retained: {exc}", flush=True)
+              except Exception as exc:
+                  failures.append(model)
+                  print(f"::error::{model}: {exc}", flush=True)
+              finally:
+                  if udid:
+                      try:
+                          simctl("shutdown", udid, timeout=45)
+                      except Exception as exc:
+                          print(f"::warning::{model}: shutdown: {exc}", flush=True)
+                      try:
+                          simctl("delete", udid, timeout=45)
+                          remember(major, "")
+                      except Exception as exc:
+                          print(f"::warning::{model}: cleanup: {exc}", flush=True)
+          print("Captured:", ", ".join(p.name for p in sorted(output.glob("*.png"))), flush=True)
+          if failures:
+              raise SystemExit("Missing required screenshots: " + ", ".join(failures))
           PY
 
       - name: Keep screenshots as an artifact
@@ -164,7 +218,7 @@ jobs:
 
   upload-to-app-store-connect:
     needs: capture
-    if: inputs.upload_to_app_store
+    if: github.event_name == 'workflow_dispatch' && inputs.upload_to_app_store
     runs-on: macos-latest
     timeout-minutes: 30
     env:
