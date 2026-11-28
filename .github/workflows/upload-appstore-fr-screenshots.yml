@@ -70,4 +70,5 @@ jobs:
             --screenshots_path appstore-screenshots \
             --skip_metadata true --skip_binary_upload true \
             --skip_app_version_update true --submit_for_review false \
-            --overwrite_screenshots false --force true
+            --overwrite_screenshots false --force true \
+            --run_precheck_before_submit false
