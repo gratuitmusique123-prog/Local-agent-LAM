@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-complete
+  group: appstore-fr-screenshots-complete-parallel
   cancel-in-progress: true
 jobs:
   capture:
@@ -200,8 +200,11 @@ jobs:
           if p.exists():
               d=json.load(open(p))
               for u in list(d["phones"].values())+[d["watch"]]:
-                  subprocess.run(["xcrun","simctl","shutdown",u],check=False)
-                  subprocess.run(["xcrun","simctl","delete",u],check=False)
+                  for action in ("shutdown","delete"):
+                      try:
+                          subprocess.run(["xcrun","simctl",action,u],check=False,timeout=20,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                      except subprocess.TimeoutExpired:
+                          print(f"Cleanup timed out ({action}) for {u}")
           PY
   upload:
     needs: capture
