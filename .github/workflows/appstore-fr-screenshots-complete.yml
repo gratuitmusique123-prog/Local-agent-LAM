@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-complete-parallel
+  group: appstore-fr-screenshots-complete-diagnose
   cancel-in-progress: true
 jobs:
   capture:
@@ -81,8 +81,16 @@ jobs:
           mkdir -p appstore-screenshots/fr-FR
           python3 - <<'PY'
           import json, os, re, subprocess
-          ds=json.loads(subprocess.check_output(["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
-          rs=json.loads(subprocess.check_output(["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
+          def call(label,cmd,timeout=90):
+              print(label,flush=True)
+              try:
+                  r=subprocess.run(cmd,text=True,capture_output=True,timeout=timeout,check=True)
+                  return r.stdout.strip()
+              except Exception as e:
+                  print(f"{label} failed: {e}",flush=True)
+                  raise
+          ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
+          rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
           def latest(platform):
               a=[r for r in rs if platform in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]]
               if not a: raise SystemExit("Missing runtime "+platform)
@@ -91,12 +99,12 @@ jobs:
           for n in ("18","16","14"):
               a=[d for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"])]
               if not a: raise SystemExit("Missing iPhone "+n)
-              phones[n]=subprocess.check_output(["xcrun","simctl","create","LAM-iPhone-"+n,a[0]["identifier"],ios],text=True).strip()
+              phones[n]=call("Create iPhone "+n,["xcrun","simctl","create","LAM-iPhone-"+n,a[0]["identifier"],ios])
           w=[d for d in ds if d["name"].startswith("Apple Watch") and ("46mm" in d["name"] or "49mm" in d["name"])]
           if not w: w=[d for d in ds if d["name"].startswith("Apple Watch")]
           if not w: raise SystemExit("Missing Apple Watch simulator")
-          watch=subprocess.check_output(["xcrun","simctl","create","LAM-Watch",sorted(w,key=lambda d:d["name"],reverse=True)[0]["identifier"],watchos],text=True).strip()
-          subprocess.check_call(["xcrun","simctl","pair",watch,phones["18"]])
+          watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",sorted(w,key=lambda d:d["name"],reverse=True)[0]["identifier"],watchos])
+          call("Pair Apple Watch with iPhone 18",["xcrun","simctl","pair",watch,phones["18"]],timeout=90)
           json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
           with open(os.environ["GITHUB_ENV"],"a") as f:
               for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
