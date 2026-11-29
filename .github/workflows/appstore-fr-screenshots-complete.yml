@@ -229,7 +229,7 @@ jobs:
           if p.exists():
               d=json.load(open(p))
               for u in list(d["phones"].values())+[d["watch"]]:
-                  for action in ("shutdown","delete"):
+                  for action in ("shutdown",):
                       try:
                           subprocess.run(["xcrun","simctl",action,u],check=False,timeout=20,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                       except subprocess.TimeoutExpired:
