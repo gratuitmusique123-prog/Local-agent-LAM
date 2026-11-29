@@ -152,8 +152,7 @@ jobs:
           ---
           - launchApp:
               clearState: true
-          - tapOn:
-              id: "sarah.agent.menu"
+          - tapOn: "Sarah"
           - tapOn: "Outils"
           - assertVisible: "Outils et agents"
           YAML
