@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-complete-postboot
+  group: appstore-fr-screenshots-reuse-devices
   cancel-in-progress: true
 jobs:
   capture:
