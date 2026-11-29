@@ -29,6 +29,31 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
 
+      - name: Prepare App Store screenshots and Apple Watch image
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="appstore-screenshots/watchOS/fr-FR/05-Apple-Watch-Accueil.png"
+          test -f "$SOURCE"
+          mkdir -p appstore-screenshots/fr-FR
+          sips --cropToHeightWidth 496 397 --cropOffset 0 9 "$SOURCE" --out "$RUNNER_TEMP/watch-cropped.png" >/dev/null
+          sips --resampleHeightWidth 390 312 "$RUNNER_TEMP/watch-cropped.png" --out appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png >/dev/null
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          seen = set()
+          for path in sorted(Path("appstore-screenshots/fr-FR").glob("*.png")):
+              digest = sha256(path.read_bytes()).digest()
+              if digest in seen:
+                  print(f"Removing exact duplicate screenshot: {path.name}")
+                  path.unlink()
+              else:
+                  seen.add(digest)
+          PY
+          sips -g pixelWidth -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png
+          test "$(sips -g pixelWidth appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png | awk '/pixelWidth/ {print $2}')" = 312
+          test "$(sips -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png | awk '/pixelHeight/ {print $2}')" = 390
+
       - name: Check App Store Connect key
         shell: bash
         run: |
@@ -70,5 +95,5 @@ jobs:
             --screenshots_path appstore-screenshots/fr-FR \
             --skip_metadata true --skip_binary_upload true \
             --skip_app_version_update true --submit_for_review false \
-            --overwrite_screenshots false --force true \
+            --overwrite_screenshots true --force true \
             --run_precheck_before_submit false
