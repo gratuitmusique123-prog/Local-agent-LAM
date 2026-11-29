@@ -89,25 +89,32 @@ jobs:
               except Exception as e:
                   print(f"{label} failed: {e}",flush=True)
                   raise
-          ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"]))["devicetypes"]
-          rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"]))["runtimes"]
-          def latest(platform):
-              a=[r for r in rs if platform in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]]
-              if not a: raise SystemExit("Missing runtime "+platform)
-              return sorted(a,key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
-          ios=latest("iOS"); watchos=latest("watchOS"); phones={}
+          raw=json.loads(call("List simulator devices",["xcrun","simctl","list","devices","available","--json"],timeout=45))
+          all_devices=[d for group in raw["devices"].values() for d in group]
+          phones={}
+          def find_phone(n):
+              return next((d["udid"] for d in all_devices if re.match(r"^iPhone "+n+r"(?:\\D|$)",d["name"])),None)
           for n in ("18","16","14"):
-              a=[d for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"])]
-              if not a: raise SystemExit("Missing iPhone "+n)
-              phones[n]=call("Create iPhone "+n,["xcrun","simctl","create","LAM-iPhone-"+n,a[0]["identifier"],ios])
-          w=[d for d in ds if d["name"].startswith("Apple Watch") and ("46mm" in d["name"] or "49mm" in d["name"])]
-          if not w: w=[d for d in ds if d["name"].startswith("Apple Watch")]
-          if not w: raise SystemExit("Missing Apple Watch simulator")
-          watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",sorted(w,key=lambda d:d["name"],reverse=True)[0]["identifier"],watchos])
+              phones[n]=find_phone(n)
+              if phones[n] is None:
+                  print("Create missing iPhone "+n,flush=True)
+                  ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"],timeout=45))["devicetypes"]
+                  rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
+                  ios=sorted([r for r in rs if "iOS" in r["identifier"] and r.get("isAvailable",True)],key=lambda r:tuple(map(int,re.findall(r"\\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
+                  dtype=next(d["identifier"] for d in ds if re.match(r"^iPhone "+n+r"(?:\\D|$)",d["name"]))
+                  phones[n]=call("Create iPhone "+n,["xcrun","simctl","create","LAM-iPhone-"+n,dtype,ios],timeout=180)
+          watch=next((d["udid"] for d in all_devices if d["name"].startswith("Apple Watch")),None)
+          if watch is None:
+              print("Create missing Apple Watch",flush=True)
+              ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"],timeout=45))["devicetypes"]
+              rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
+              watchos=sorted([r for r in rs if "watchOS" in r["identifier"] and r.get("isAvailable",True)],key=lambda r:tuple(map(int,re.findall(r"\\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
+              w=next(d for d in ds if d["name"].startswith("Apple Watch"))
+              watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",w["identifier"],watchos],timeout=180)
           json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
           with open(os.environ["GITHUB_ENV"],"a") as f:
-              for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
-              f.write("SIM_WATCH="+watch+"\n")
+              for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\\n")
+              f.write("SIM_WATCH="+watch+"\\n")
           PY
           python3 - <<'PY'
           import concurrent.futures, json, os, subprocess
