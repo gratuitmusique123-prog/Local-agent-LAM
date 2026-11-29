@@ -100,7 +100,7 @@ jobs:
                   print("Create missing iPhone "+n,flush=True)
                   ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"],timeout=45))["devicetypes"]
                   rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
-                  ios=sorted([r for r in rs if "iOS" in r["identifier"] and r.get("isAvailable",True)],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
+                  ios=sorted([r for r in rs if "iOS" in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
                   dtype=next(d["identifier"] for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"]))
                   phones[n]=call("Create iPhone "+n,["xcrun","simctl","create","LAM-iPhone-"+n,dtype,ios],timeout=180)
           watch=next((d["udid"] for d in all_devices if d["name"].startswith("Apple Watch")),None)
@@ -108,7 +108,7 @@ jobs:
               print("Create missing Apple Watch",flush=True)
               ds=json.loads(call("List simulator device types",["xcrun","simctl","list","devicetypes","--json"],timeout=45))["devicetypes"]
               rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
-              watchos=sorted([r for r in rs if "watchOS" in r["identifier"] and r.get("isAvailable",True)],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
+              watchos=sorted([r for r in rs if "watchOS" in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
               w=next(d for d in ds if d["name"].startswith("Apple Watch"))
               watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",w["identifier"],watchos],timeout=180)
           json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
