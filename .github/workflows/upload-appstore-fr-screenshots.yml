@@ -53,6 +53,7 @@ jobs:
           sips -g pixelWidth -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png
           test "$(sips -g pixelWidth appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png | awk '/pixelWidth/ {print $2}')" = 312
           test "$(sips -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch-Series3.png | awk '/pixelHeight/ {print $2}')" = 390
+          rm -rf appstore-screenshots/watchOS
 
       - name: Check App Store Connect key
         shell: bash
@@ -92,7 +93,7 @@ jobs:
             --api_key_path "$ASC_KEY_PATH" \
             --app_identifier com.localagentllm.apple \
             --app_version 3.1.0 --platform ios \
-            --screenshots_path appstore-screenshots/fr-FR \
+            --screenshots_path appstore-screenshots \
             --skip_metadata true --skip_binary_upload true \
             --skip_app_version_update true --submit_for_review false \
             --overwrite_screenshots true --force true \
