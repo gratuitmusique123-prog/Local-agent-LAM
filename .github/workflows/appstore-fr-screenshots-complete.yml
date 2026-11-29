@@ -133,8 +133,7 @@ jobs:
               clearState: true
           - tapOn:
               id: "sarah.menu.button"
-          - tapOn:
-              id: "sarah.settings.button"
+          - tapOn: "Réglages"
           - assertVisible: "Réglages"
           YAML
           cat > "$RUNNER_TEMP/about.yaml" <<'YAML'
@@ -144,8 +143,7 @@ jobs:
               clearState: true
           - tapOn:
               id: "sarah.menu.button"
-          - tapOn:
-              id: "sarah.settings.button"
+          - tapOn: "Réglages"
           - tapOn: "À propos"
           - assertVisible: "Version"
           YAML
