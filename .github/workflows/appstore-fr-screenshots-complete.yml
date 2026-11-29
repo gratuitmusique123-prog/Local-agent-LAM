@@ -262,4 +262,4 @@ jobs:
         run: |
           set -euo pipefail
           : > Deliverfile
-          fastlane deliver --api_key_path "$ASC_KEY_PATH" --app_identifier com.localagentllm.apple --app_version 3.1.0 --platform ios --screenshots_path appstore-screenshots --skip_metadata true --skip_binary_upload true --skip_app_version_update true --submit_for_review false --overwrite_screenshots true --force true
+          fastlane deliver --api_key_path "$ASC_KEY_PATH" --app_identifier com.localagentllm.apple --app_version 3.1.0 --platform ios --screenshots_path appstore-screenshots/fr-FR --skip_metadata true --skip_binary_upload true --skip_app_version_update true --submit_for_review false --overwrite_screenshots true --force true
