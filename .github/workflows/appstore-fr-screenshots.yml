@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: appstore-fr-screenshots-retry
@@ -254,6 +255,25 @@ jobs:
         with:
           name: Local-Agent-LAM-App-Store-France-iPhone
           path: appstore-screenshots
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15292291576
+          path: watch-source
+          github-token: ${{ github.token }}
+
+      - name: Prepare Apple Watch Series 3 screenshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE="watch-source/watchOS/fr-FR/05-Apple-Watch-Accueil.png"
+          test -f "$SOURCE"
+          mkdir -p appstore-screenshots/fr-FR
+          sips --cropToHeightWidth 496 397 --cropOffset 0 9 "$SOURCE" --out "$RUNNER_TEMP/watch-cropped.png" >/dev/null
+          sips --resampleHeightWidth 390 312 "$RUNNER_TEMP/watch-cropped.png" --out appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch.png >/dev/null
+          sips -g pixelWidth -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch.png
+          test "$(sips -g pixelWidth appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch.png | awk '/pixelWidth/ {print $2}')" = 312
+          test "$(sips -g pixelHeight appstore-screenshots/fr-FR/LocalAgentLAM-AppleWatch.png | awk '/pixelHeight/ {print $2}')" = 390
 
       - name: Check App Store Connect key
         shell: bash
