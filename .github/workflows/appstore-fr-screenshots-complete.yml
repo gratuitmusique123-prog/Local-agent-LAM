@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-reuse-devices
+  group: appstore-fr-screenshots-live-simctl
   cancel-in-progress: true
 jobs:
   capture:
