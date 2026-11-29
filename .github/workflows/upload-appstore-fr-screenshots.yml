@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Local-Agent-LAM-App-Store-France-iPhone
+          name: Local-Agent-LAM-App-Store-France-iPhone-Watch
           path: appstore-screenshots
           repository: ${{ github.repository }}
           run-id: ${{ inputs.run_id }}
@@ -67,7 +67,7 @@ jobs:
             --api_key_path "$ASC_KEY_PATH" \
             --app_identifier com.localagentllm.apple \
             --app_version 3.1.0 --platform ios \
-            --screenshots_path appstore-screenshots \
+            --screenshots_path appstore-screenshots/fr-FR \
             --skip_metadata true --skip_binary_upload true \
             --skip_app_version_update true --submit_for_review false \
             --overwrite_screenshots false --force true \
