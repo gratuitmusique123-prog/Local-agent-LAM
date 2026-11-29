@@ -87,9 +87,17 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],
                  replyHandler: @escaping ([String: Any]) -> Void) {
-        if message["type"] as? String == "watch.start" {
-            replyHandler(["text": "iPhone connecté · traduction en préparation"])
+        if message["type"] as? String == "watch.voice", let enabled = message["enabled"] as? Bool {
+            DispatchQueue.main.async {
+                let live = LiveTranslationSession.shared
+                if live.isActive && live.microphoneSource == .watch && live.languagePair.isVoiceEnabled != enabled {
+                    live.toggleVoice()
+                }
+                replyHandler(["enabled": enabled])
+            }
+            return
         }
+        replyHandler(["text": "iPhone connecté"])
         handleMessage(message)
     }
 
@@ -104,7 +112,7 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
                 let live = LiveTranslationSession.shared
                 live.setLanguages(LiveLanguagePair(sourceLanguage: "he",
                                                     targetLanguage: "fr",
-                                                    isVoiceEnabled: true))
+                                                    isVoiceEnabled: message["voice"] as? Bool ?? true))
                 live.startFromWatch()
                 self.sendStatus("Micro Apple Watch connecté · parle en hébreu")
                 NotificationCenter.default.post(name: .sarahPresentLiveTranslation,
