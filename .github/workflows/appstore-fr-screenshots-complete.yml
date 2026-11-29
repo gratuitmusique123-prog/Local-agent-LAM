@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-complete-diagnose
+  group: appstore-fr-screenshots-complete-postboot
   cancel-in-progress: true
 jobs:
   capture:
@@ -104,7 +104,6 @@ jobs:
           if not w: w=[d for d in ds if d["name"].startswith("Apple Watch")]
           if not w: raise SystemExit("Missing Apple Watch simulator")
           watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",sorted(w,key=lambda d:d["name"],reverse=True)[0]["identifier"],watchos])
-          call("Pair Apple Watch with iPhone 18",["xcrun","simctl","pair",watch,phones["18"]],timeout=90)
           json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
           with open(os.environ["GITHUB_ENV"],"a") as f:
               for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
@@ -127,6 +126,10 @@ jobs:
               return u
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
               for u in pool.map(wait_boot,devices): print("Boot complete:",u)
+          try:
+              call("Pair Apple Watch with iPhone 18 after boot",["xcrun","simctl","pair",d["watch"],d["phones"]["18"]],timeout=90)
+          except Exception as e:
+              print(f"Watch pairing unavailable; testing standalone Watch app: {e}",flush=True)
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
               list(pool.map(lambda u: run(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],60),devices))
           for u in d["phones"].values(): subprocess.check_call(["xcrun","simctl","install",u,os.environ["IOS_APP"]])
