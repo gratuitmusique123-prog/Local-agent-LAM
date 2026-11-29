@@ -439,7 +439,6 @@ public final class SarahBrainEngine {
             YouTubeService.shared.getSpokenSummary(for: q) { [weak self] summary, videos in
                 let sources = videos.prefix(3).map { "\($0.title) (\($0.channelTitle))" }
                 let report = BrainExecutionReport(leadAgent: "Sarah (YouTube)", finalNaturalResponse: summary, sources: sources)
-                NotificationCenter.default.post(name: NSNotification.Name("SarahLaunchYouTubePlayer"), object: q)
                 self?.recordExchange(query: query, response: summary)
                 completion(report)
             }

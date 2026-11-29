@@ -1519,9 +1519,18 @@ private struct TranslationEngineSettingsCard: View {
                 .font(.headline)
                 .foregroundColor(.white)
 
-            Text("Hébreu ⇄ français, gratuit, avec ou sans Internet. La voix utilise le Whisper déjà intégré à Sarah ; la traduction utilise le pack hors ligne de Google Traduction.")
+            Text("Hébreu ⇄ français, gratuit, avec ou sans Internet. La voix utilise le Whisper déjà intégré à Sarah ; Google Translate alimente la traduction hors ligne via Google ML Kit.")
                 .font(.footnote)
                 .foregroundColor(Color.white.opacity(0.54))
+
+            Link("À propos de Google Translate et des traductions automatiques",
+                 destination: URL(string: "https://translate.google.com/")!)
+                .font(.caption)
+                .foregroundColor(.cyan)
+
+            Text("Les traductions sont automatiques et peuvent être inexactes. THIS SERVICE MAY CONTAIN TRANSLATIONS POWERED BY GOOGLE. GOOGLE DISCLAIMS ALL WARRANTIES RELATED TO THE TRANSLATIONS, EXPRESS OR IMPLIED, INCLUDING ANY WARRANTIES OF ACCURACY, RELIABILITY, AND ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.")
+                .font(.caption2)
+                .foregroundColor(Color.white.opacity(0.42))
 
             if googleAvailable {
                 Button(action: {
@@ -1543,7 +1552,7 @@ private struct TranslationEngineSettingsCard: View {
                     .foregroundColor(Color.orange.opacity(0.85))
             }
 
-            Text("Les packs se téléchargent aussi tout seuls au premier lancement. Traductions affichées avec la mention « Traduit par Google ».")
+            Text("Les packs se téléchargent aussi tout seuls au premier lancement. Les traductions Google portent l’attribution « Powered by Google Translate » dans l’écran de traduction.")
                 .font(.caption)
                 .foregroundColor(Color.white.opacity(0.38))
         }

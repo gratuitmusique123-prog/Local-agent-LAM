@@ -14,7 +14,7 @@ import MLKitTranslate
 ///   → moteur iOS hors ligne (s'il existe sur l'appareil) → lexique embarqué.
 ///
 /// Google ML Kit : hébreu et français, ~30 Mo par langue, téléchargés une seule fois par Sarah.
-/// Obligation : afficher « Traduit par Google » (voir `EngineUsed.attribution`).
+/// Obligation : afficher l'attribution Google Translate à côté des traductions.
 public final class TranslationEngine {
 
     public static let shared = TranslationEngine()
@@ -52,7 +52,7 @@ public final class TranslationEngine {
         /// Mention à afficher sous la traduction (obligatoire pour Google ML Kit).
         public var attribution: String? {
             switch self {
-            case .googleOffline: return "Traduit par Google"
+            case .googleOffline: return "Powered by Google Translate"
             default: return nil
             }
         }

@@ -992,7 +992,6 @@ public final class AIService {
                     continuation.resume(returning: summary)
                 }
             }
-            NotificationCenter.default.post(name: NSNotification.Name("SarahLaunchYouTubePlayer"), object: queryToSearch)
             recordExchange(userText: trimmed, assistantResponse: ytResult)
             return ytResult
         }

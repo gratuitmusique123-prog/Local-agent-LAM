@@ -24,7 +24,7 @@ public final class WeatherService: NSObject, CLLocationManagerDelegate {
         public let isDay: Bool
         
         public var naturalSpokenSummary: String {
-            return "À \(cityName), il fait actuellement \(Int(round(temperature)))°C avec un temps \(conditionDescription.lowercased()). Le vent souffle à \(Int(round(windSpeed))) km/h, avec des températures entre \(Int(round(tempMin)))°C et \(Int(round(tempMax)))°C aujourd'hui."
+            return "À \(cityName), il fait actuellement \(Int(round(temperature)))°C avec un temps \(conditionDescription.lowercased()). Le vent souffle à \(Int(round(windSpeed))) km/h, avec des températures entre \(Int(round(tempMin)))°C et \(Int(round(tempMax)))°C aujourd'hui.\n\nDonnées météo arrondies : [Open-Meteo](https://open-meteo.com/), licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)."
         }
     }
     

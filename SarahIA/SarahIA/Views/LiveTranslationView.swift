@@ -29,7 +29,9 @@ public struct LiveTranslationView: View {
                     panel(label: "🇫🇷  FRANÇAIS", content: french,
                           placeholder: "La traduction s'affichera ici",
                           color: Color(red: 0.008, green: 0.02, blue: 0.075),
-                          direction: .leftToRight)
+                          direction: .leftToRight,
+                          attribution: items.contains(where: { $0.attribution != nil })
+                            ? "Powered by Google Translate" : nil)
                     Rectangle().fill(Color.cyan).frame(height: 1)
                     panel(label: "🇮🇱  HÉBREU", content: hebrew,
                           placeholder: "הטקסט יופיע כאן",
@@ -114,7 +116,7 @@ public struct LiveTranslationView: View {
     }
 
     private func panel(label: String, content: String, placeholder: String,
-                       color: Color, direction: LayoutDirection) -> some View {
+                       color: Color, direction: LayoutDirection, attribution: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: 12, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.75))
@@ -138,6 +140,13 @@ public struct LiveTranslationView: View {
                         reader.scrollTo("bottom", anchor: .bottom)
                     }
                 }
+            }
+            if let attribution {
+                Link(attribution, destination: URL(string: "https://translate.google.com/")!)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

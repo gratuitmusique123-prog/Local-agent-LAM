@@ -44,16 +44,10 @@ public final class WebSearchService {
 
     public static let shared = WebSearchService()
 
-    private let urlSession: URLSession
     private weak var activeBrowser: SarahWebBrowserViewController?
     public private(set) var lastPageContext: SarahWebPageContext?
 
     private init() {
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 10.0
-        configuration.timeoutIntervalForResource = 18.0
-        configuration.requestCachePolicy = .useProtocolCachePolicy
-        self.urlSession = URLSession(configuration: configuration)
     }
 
     // MARK: - API conservée pour AIService / SarahBrainEngine
@@ -118,24 +112,14 @@ public final class WebSearchService {
             return
         }
 
-        // Pour une recherche classique, Sarah consulte une vraie source réseau.
-        fetchDuckDuckGo(query: clean) { [weak self] summary, results in
-            guard let self = self else { return }
-            if !results.isEmpty || !summary.isEmpty {
-                completion(summary, results)
-                return
-            }
-
-            let google = self.googleSearchURL(for: clean)
-            let duck = self.duckDuckGoSearchURL(for: clean)
-            completion(
-                "🌐 Je n'ai pas obtenu de réponse structurée suffisante. Voici les recherches Web réelles à ouvrir dans le navigateur de Sarah.",
-                [
-                    WebSearchResult(title: "Google · \(clean)", snippet: "Recherche Google", url: google.absoluteString, sourceName: "Google"),
-                    WebSearchResult(title: "DuckDuckGo · \(clean)", snippet: "Recherche DuckDuckGo", url: duck.absoluteString, sourceName: "DuckDuckGo")
-                ]
-            )
-        }
+        // Les résultats restent dans le moteur officiel et son navigateur : Sarah
+        // ne copie pas de résultats tiers dans sa propre interface.
+        let searchURL = googleSearchURL(for: clean)
+        openBrowser(url: searchURL)
+        completion(
+            "🌐 J’ai ouvert les résultats Google dans le navigateur de Sarah. Choisis une page, puis demande-moi de la résumer.",
+            [WebSearchResult(title: "Google · \(clean)", snippet: "Résultats affichés par Google", url: searchURL.absoluteString, sourceName: "Google")]
+        )
     }
 
     // MARK: - Navigateur Sarah
@@ -197,86 +181,14 @@ public final class WebSearchService {
         )
     }
 
+    fileprivate func clearPageContext() {
+        lastPageContext = nil
+    }
+
     fileprivate func browserDidClose(_ browser: SarahWebBrowserViewController) {
         if activeBrowser === browser {
             activeBrowser = nil
         }
-    }
-
-    // MARK: - Recherche réseau
-
-    private func fetchDuckDuckGo(query: String, completion: @escaping (String, [WebSearchResult]) -> Void) {
-        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://api.duckduckgo.com/?q=\(encoded)&format=json&no_html=1&no_redirect=1&skip_disambig=1") else {
-            completion("", [])
-            return
-        }
-
-        urlSession.dataTask(with: url) { data, response, error in
-            guard error == nil,
-                  let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                DispatchQueue.main.async { completion("", []) }
-                return
-            }
-
-            var results: [WebSearchResult] = []
-            let abstract = (json["AbstractText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let abstractURL = (json["AbstractURL"] as? String) ?? ""
-            let heading = (json["Heading"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? query
-            let abstractSource = (json["AbstractSource"] as? String) ?? "DuckDuckGo"
-
-            if !abstract.isEmpty, !abstractURL.isEmpty {
-                results.append(WebSearchResult(
-                    title: heading,
-                    snippet: abstract,
-                    url: abstractURL,
-                    sourceName: abstractSource
-                ))
-            }
-
-            if let topics = json["RelatedTopics"] as? [[String: Any]] {
-                for topic in topics.prefix(6) {
-                    if let text = topic["Text"] as? String,
-                       let firstURL = topic["FirstURL"] as? String,
-                       !text.isEmpty,
-                       !firstURL.isEmpty {
-                        results.append(WebSearchResult(
-                            title: String(text.prefix(100)),
-                            snippet: text,
-                            url: firstURL,
-                            sourceName: "DuckDuckGo"
-                        ))
-                    } else if let nested = topic["Topics"] as? [[String: Any]] {
-                        for child in nested.prefix(2) {
-                            guard let text = child["Text"] as? String,
-                                  let firstURL = child["FirstURL"] as? String else { continue }
-                            results.append(WebSearchResult(
-                                title: String(text.prefix(100)),
-                                snippet: text,
-                                url: firstURL,
-                                sourceName: "DuckDuckGo"
-                            ))
-                        }
-                    }
-                }
-            }
-
-            let summary: String
-            if !abstract.isEmpty {
-                summary = "🌐 **Recherche Web**\n\n\(abstract)"
-            } else if let first = results.first {
-                summary = "🌐 **Recherche Web**\n\n\(first.snippet)"
-            } else {
-                summary = ""
-            }
-
-            DispatchQueue.main.async {
-                completion(summary, Array(results.prefix(8)))
-            }
-        }.resume()
     }
 
     // MARK: - Interprétation d'URL
@@ -313,11 +225,6 @@ public final class WebSearchService {
     private func googleSearchURL(for query: String) -> URL {
         let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         return URL(string: "https://www.google.com/search?q=\(encoded)") ?? URL(string: "https://www.google.com/")!
-    }
-
-    private func duckDuckGoSearchURL(for query: String) -> URL {
-        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        return URL(string: "https://duckduckgo.com/?q=\(encoded)") ?? URL(string: "https://duckduckgo.com/")!
     }
 
     private func firstExplicitURL(in text: String) -> URL? {
@@ -680,6 +587,14 @@ public final class SarahWebBrowserViewController: UIViewController, WKNavigation
     private func capturePageContext(showFeedback: Bool) {
         let title = webView.title ?? ""
         let url = webView.url?.absoluteString ?? ""
+        guard let pageURL = webView.url, !isGoogleOrYouTubePage(pageURL) else {
+            service.clearPageContext()
+            if showFeedback {
+                statusLabel.text = "Le contenu Google et YouTube reste affiché sur son site."
+            }
+            return
+        }
+
         webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { [weak self] value, _ in
             guard let self = self else { return }
             let text = value as? String ?? ""
@@ -688,5 +603,18 @@ public final class SarahWebBrowserViewController: UIViewController, WKNavigation
                 self.statusLabel.text = text.isEmpty ? "Page non lisible" : "Page transmise à Sarah"
             }
         }
+    }
+
+    private func isGoogleOrYouTubePage(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "google.com"
+            || host.hasSuffix(".google.com")
+            || host.hasPrefix("google.")
+            || host == "youtube.com"
+            || host.hasSuffix(".youtube.com")
+            || host == "youtu.be"
+            || host.hasSuffix(".youtu.be")
+            || host == "youtube-nocookie.com"
+            || host.hasSuffix(".youtube-nocookie.com")
     }
 }

@@ -244,7 +244,12 @@ public final class AgentVoiceManager: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Nettoyage du texte sans modifier les noms visibles dans l'interface.
     public func cleanTextForSpeech(_ text: String) -> String {
-        text
+        let withoutMarkdownLinks = text.replacingOccurrences(
+            of: #"\[([^\]]+)\]\([^)]+\)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        return withoutMarkdownLinks
             .replacingOccurrences(of: "*", with: "")
             .replacingOccurrences(of: "#", with: "")
             .replacingOccurrences(of: "`", with: "")
