@@ -122,9 +122,6 @@ jobs:
               for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
               f.write("SIM_WATCH="+watch+"\n")
           PY
-          python3 - <<'PY'
-
-          PY
       - name: Capturer différentes pages réelles
         shell: bash
         run: |
