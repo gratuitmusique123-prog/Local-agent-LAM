@@ -155,8 +155,7 @@ jobs:
           - tapOn:
               id: "sarah.agent.menu"
           - tapOn: "Outils"
-          - assertVisible: "Traduction en direct"
-          - assertVisible: "Vision & OCR"
+          - assertVisible: "Outils et agents"
           YAML
           boot_sim() {
             local device="$1" app="$2"
@@ -191,14 +190,16 @@ jobs:
           xcrun simctl install "$SIM_WATCH" "$WATCH_APP"
           xcrun simctl launch "$SIM_WATCH" com.localagentllm.apple.watchkitapp
           sleep 12
-          xcrun simctl io "$SIM_WATCH" screenshot appstore-screenshots/fr-FR/05-Apple-Watch-Accueil.png
+          mkdir -p appstore-screenshots/watchOS/fr-FR
+          xcrun simctl io "$SIM_WATCH" screenshot appstore-screenshots/watchOS/fr-FR/05-Apple-Watch-Accueil.png
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
           files=sorted(Path("appstore-screenshots/fr-FR").glob("*.png"))
-          if len(files)<5: raise SystemExit("Missing screenshot(s)")
-          for p in files: print(p.name,subprocess.check_output(["sips","-g","pixelWidth","-g","pixelHeight",str(p)],text=True).splitlines()[-2:])
-          if not any("Watch" in p.name for p in files): raise SystemExit("Missing Apple Watch screenshot")
+          watch_files=sorted(Path("appstore-screenshots/watchOS/fr-FR").glob("*.png"))
+          if len(files)<4: raise SystemExit("Missing iPhone screenshot(s)")
+          if not watch_files: raise SystemExit("Missing Apple Watch screenshot")
+          for p in files+watch_files: print(p.name,subprocess.check_output(["sips","-g","pixelWidth","-g","pixelHeight",str(p)],text=True).splitlines()[-2:])
           PY
       - name: Archiver les captures
         if: always()
