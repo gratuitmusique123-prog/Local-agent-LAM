@@ -102,7 +102,10 @@ jobs:
                   rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
                   ios=sorted([r for r in rs if "iOS" in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
                   dtype=next(d["identifier"] for d in ds if re.match(r"^iPhone "+n+r"(?:\D|$)",d["name"]))
-                  phones[n]=call("Create iPhone "+n,["xcrun","simctl","create","LAM-iPhone-"+n,dtype,ios],timeout=180)
+                  print("Create iPhone "+n,flush=True)
+                  subprocess.run(["xcrun","simctl","create","LAM-iPhone-"+n,dtype,ios],text=True,timeout=180,check=True)
+                  raw=json.loads(call("Refresh simulator devices",["xcrun","simctl","list","devices","available","--json"],timeout=45))
+                  phones[n]=next(d["udid"] for group in raw["devices"].values() for d in group if d["name"]=="LAM-iPhone-"+n)
           watch=next((d["udid"] for d in all_devices if d["name"].startswith("Apple Watch")),None)
           if watch is None:
               print("Create missing Apple Watch",flush=True)
@@ -110,35 +113,43 @@ jobs:
               rs=json.loads(call("List simulator runtimes",["xcrun","simctl","list","runtimes","--json"],timeout=45))["runtimes"]
               watchos=sorted([r for r in rs if "watchOS" in r["identifier"] and r.get("isAvailable",True) and "-iPhone" not in r["identifier"] and "-Watch" not in r["identifier"]],key=lambda r:tuple(map(int,re.findall(r"\d+",r["version"])[:3])),reverse=True)[0]["identifier"]
               w=next(d for d in ds if d["name"].startswith("Apple Watch"))
-              watch=call("Create Apple Watch",["xcrun","simctl","create","LAM-Watch",w["identifier"],watchos],timeout=180)
+              print("Create Apple Watch",flush=True)
+              subprocess.run(["xcrun","simctl","create","LAM-Watch",w["identifier"],watchos],text=True,timeout=180,check=True)
+              raw=json.loads(call("Refresh simulator devices",["xcrun","simctl","list","devices","available","--json"],timeout=45))
+              watch=next(d["udid"] for group in raw["devices"].values() for d in group if d["name"]=="LAM-Watch")
           json.dump({"phones":phones,"watch":watch},open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json"),"w"))
           with open(os.environ["GITHUB_ENV"],"a") as f:
               for n,u in phones.items(): f.write("SIM_"+n+"="+u+"\n")
               f.write("SIM_WATCH="+watch+"\n")
           PY
           python3 - <<'PY'
-          import concurrent.futures, json, os, subprocess
+          import concurrent.futures, json, os, signal, subprocess
           d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json")))
           devices=list(d["phones"].values())+[d["watch"]]
-          def run(cmd, timeout):
-              return subprocess.run(cmd, text=True, capture_output=True, timeout=timeout)
+          def live(cmd, timeout, label):
+              print(label,flush=True)
+              p=subprocess.Popen(cmd,start_new_session=True)
+              try: code=p.wait(timeout=timeout)
+              except subprocess.TimeoutExpired:
+                  os.killpg(p.pid,signal.SIGTERM)
+                  try: p.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      os.killpg(p.pid,signal.SIGKILL); p.wait()
+                  raise RuntimeError(label+" timed out")
+              if code: raise RuntimeError(label+" exited "+str(code))
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              boots=list(pool.map(lambda u: run(["xcrun","simctl","boot",u],90),devices))
-          for u,r in zip(devices,boots):
-              if r.returncode and "already booted" not in (r.stderr+r.stdout).lower():
-                  raise SystemExit(f"simctl boot failed for {u}: {r.stderr[-1200:]}")
+              list(pool.map(lambda u: live(["xcrun","simctl","boot",u],90,"Boot "+u),devices))
           def wait_boot(u):
-              r=run(["xcrun","simctl","bootstatus",u,"-b"],360)
-              if r.returncode: raise RuntimeError(f"bootstatus failed for {u}: {r.stderr[-1200:]}")
-              return u
+              live(["xcrun","simctl","bootstatus",u,"-b"],360,"Wait for boot "+u)
+              print("Boot complete:",u,flush=True)
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              for u in pool.map(wait_boot,devices): print("Boot complete:",u)
+              list(pool.map(wait_boot,devices))
           try:
-              call("Pair Apple Watch with iPhone 18 after boot",["xcrun","simctl","pair",d["watch"],d["phones"]["18"]],timeout=90)
+              live(["xcrun","simctl","pair",d["watch"],d["phones"]["18"]],90,"Pair Apple Watch with iPhone 18 after boot")
           except Exception as e:
               print(f"Watch pairing unavailable; testing standalone Watch app: {e}",flush=True)
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              list(pool.map(lambda u: run(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],60),devices))
+              list(pool.map(lambda u: live(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],60,"Set status bar "+u),devices))
           for u in d["phones"].values(): subprocess.check_call(["xcrun","simctl","install",u,os.environ["IOS_APP"]])
           subprocess.check_call(["xcrun","simctl","install",d["watch"],os.environ["WATCH_APP"]])
           PY
