@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: appstore-fr-screenshots-live-simctl
+  group: appstore-fr-screenshots-sequential
   cancel-in-progress: true
 jobs:
   capture:
@@ -123,35 +123,7 @@ jobs:
               f.write("SIM_WATCH="+watch+"\n")
           PY
           python3 - <<'PY'
-          import concurrent.futures, json, os, signal, subprocess
-          d=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"simulators.json")))
-          devices=list(d["phones"].values())+[d["watch"]]
-          def live(cmd, timeout, label):
-              print(label,flush=True)
-              p=subprocess.Popen(cmd,start_new_session=True)
-              try: code=p.wait(timeout=timeout)
-              except subprocess.TimeoutExpired:
-                  os.killpg(p.pid,signal.SIGTERM)
-                  try: p.wait(timeout=5)
-                  except subprocess.TimeoutExpired:
-                      os.killpg(p.pid,signal.SIGKILL); p.wait()
-                  raise RuntimeError(label+" timed out")
-              if code: raise RuntimeError(label+" exited "+str(code))
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              list(pool.map(lambda u: live(["xcrun","simctl","boot",u],90,"Boot "+u),devices))
-          def wait_boot(u):
-              live(["xcrun","simctl","bootstatus",u,"-b"],360,"Wait for boot "+u)
-              print("Boot complete:",u,flush=True)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              list(pool.map(wait_boot,devices))
-          try:
-              live(["xcrun","simctl","pair",d["watch"],d["phones"]["18"]],90,"Pair Apple Watch with iPhone 18 after boot")
-          except Exception as e:
-              print(f"Watch pairing unavailable; testing standalone Watch app: {e}",flush=True)
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-              list(pool.map(lambda u: live(["xcrun","simctl","status_bar",u,"override","--time","9:41","--batteryState","charged","--batteryLevel","100"],60,"Set status bar "+u),devices))
-          for u in d["phones"].values(): subprocess.check_call(["xcrun","simctl","install",u,os.environ["IOS_APP"]])
-          subprocess.check_call(["xcrun","simctl","install",d["watch"],os.environ["WATCH_APP"]])
+
           PY
       - name: Capturer différentes pages réelles
         shell: bash
@@ -191,17 +163,39 @@ jobs:
           - assertVisible: "Traduction en direct"
           - assertVisible: "Vision & OCR"
           YAML
+          boot_sim() {
+            local device="$1" app="$2"
+            echo "Booting one simulator: $device"
+            xcrun simctl boot "$device" || true
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 || true
+            xcrun simctl install "$device" "$app"
+          }
+          stop_sim() {
+            xcrun simctl shutdown "$1" || true
+          }
+          boot_sim "$SIM_18" "$IOS_APP"
           maestro --device "$SIM_18" test "$RUNNER_TEMP/settings.yaml"
           xcrun simctl io "$SIM_18" screenshot appstore-screenshots/fr-FR/01-iPhone-18-Reglages.png
+          xcrun simctl launch "$SIM_18" com.localagentllm.apple
+          sleep 8
+          xcrun simctl io "$SIM_18" screenshot appstore-screenshots/fr-FR/04-iPhone-18-Accueil.png
+          stop_sim "$SIM_18"
+          boot_sim "$SIM_16" "$IOS_APP"
           maestro --device "$SIM_16" test "$RUNNER_TEMP/about.yaml"
           xcrun simctl io "$SIM_16" screenshot appstore-screenshots/fr-FR/02-iPhone-16-A-propos.png
+          stop_sim "$SIM_16"
+          boot_sim "$SIM_14" "$IOS_APP"
           maestro --device "$SIM_14" test "$RUNNER_TEMP/tools.yaml"
           xcrun simctl io "$SIM_14" screenshot appstore-screenshots/fr-FR/03-iPhone-14-Outils.png
-          xcrun simctl launch "$SIM_18" com.localagentllm.apple
-          sleep 10
-          xcrun simctl io "$SIM_18" screenshot appstore-screenshots/fr-FR/04-iPhone-18-Accueil.png
+          stop_sim "$SIM_14"
+          boot_sim "$SIM_18" "$IOS_APP"
+          xcrun simctl boot "$SIM_WATCH" || true
+          xcrun simctl bootstatus "$SIM_WATCH" -b
+          xcrun simctl pair "$SIM_WATCH" "$SIM_18" || true
+          xcrun simctl install "$SIM_WATCH" "$WATCH_APP"
           xcrun simctl launch "$SIM_WATCH" com.localagentllm.apple.watchkitapp
-          sleep 15
+          sleep 12
           xcrun simctl io "$SIM_WATCH" screenshot appstore-screenshots/fr-FR/05-Apple-Watch-Accueil.png
           python3 - <<'PY'
           from pathlib import Path
