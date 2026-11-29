@@ -1,0 +1,57 @@
+name: Submit existing Local Agent LAM 3.1.0 to App Review
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check App Store Connect key
+        shell: bash
+        run: |
+          set -euo pipefail
+          for NAME in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            [ -n "$(printenv "$NAME")" ] || { echo "::error::Missing GitHub secret $NAME"; exit 1; }
+          done
+      - name: Install Fastlane
+        run: gem install fastlane --no-document
+      - name: Create temporary API key file
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, pathlib
+          key = os.environ["APP_STORE_CONNECT_PRIVATE_KEY"]
+          if "BEGIN PRIVATE KEY" not in key:
+              key = base64.b64decode(key).decode("utf-8")
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          (root / "asc-api-key.json").write_text(json.dumps({
+              "key_id": os.environ["APP_STORE_CONNECT_KEY_ID"],
+              "issuer_id": os.environ["APP_STORE_CONNECT_ISSUER_ID"],
+              "key": key,
+              "in_house": False,
+          }))
+          PY
+      - name: Submit existing 3.1.0 listing and selected TestFlight build
+        env:
+          ASC_KEY_PATH: ${{ runner.temp }}/asc-api-key.json
+        run: |
+          set -euo pipefail
+          : > Deliverfile
+          fastlane deliver \
+            --api_key_path "$ASC_KEY_PATH" \
+            --app_identifier com.localagentllm.apple \
+            --app_version 3.1.0 --platform ios \
+            --skip_metadata true --skip_binary_upload true \
+            --skip_app_version_update true --skip_screenshots true \
+            --submit_for_review true --force true \
+            --run_precheck_before_submit false
