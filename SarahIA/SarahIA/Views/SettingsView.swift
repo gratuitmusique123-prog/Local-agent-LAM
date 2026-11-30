@@ -101,6 +101,16 @@ public struct SettingsView: View {
                             settingsDivider
 
                             settingsLink(
+                                destination: SarahIsraelAlertSettingsView(),
+                                icon: "bell.badge",
+                                tint: .orange,
+                                title: "Informations Israël",
+                                detail: "Flux Pikoud HaOref, notifications complémentaires"
+                            )
+
+                            settingsDivider
+
+                            settingsLink(
                                 destination: LocalGenerationSettingsView(),
                                 icon: "wand.and.stars",
                                 tint: .purple,
@@ -2068,5 +2078,37 @@ private struct AirPodsTranslationSettingsView: View {
                 connectedName = AirPodsTranslationSupport.connectedName
             }
         }
+    }
+}
+
+
+private struct SarahIsraelAlertSettingsView: View {
+    @AppStorage("sarahIsraelAlertsEnabled") private var enabled = false
+    @State private var status = ""
+    var body: some View {
+        Form {
+            Section("Alertes complémentaires") {
+                Toggle("Recevoir les informations Israël", isOn: $enabled)
+                    .onChange(of: enabled) { on in
+                        if on {
+                            NotificationService.shared.requestPermission()
+                            RedAlertService.shared.startMonitoring()
+                        } else { RedAlertService.shared.stopMonitoring() }
+                    }
+                Text("Surveillance du flux web pendant l’utilisation de l’application uniquement. Les notifications distantes ne sont pas encore configurées.")
+                    .font(.footnote)
+                Button("Vérifier le flux") {
+                    status = "Vérification…"
+                    RedAlertService.shared.getSecurityStatusSummary { status = $0 }
+                }
+                if !status.isEmpty { Text(status).font(.footnote) }
+            }
+            Section("Sécurité") {
+                Text("Sarah n’est pas un système officiel d’alerte. Les informations peuvent être retardées ou manquantes. Pour ta sécurité, utilise les alertes officielles et suis les instructions du Pikoud HaOref.")
+                    .font(.footnote)
+                Link("Site officiel du Pikoud HaOref", destination: URL(string: "https://www.oref.org.il/")!)
+            }
+        }
+        .navigationTitle("Informations Israël")
     }
 }

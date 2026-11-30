@@ -14,7 +14,7 @@ public final class AlertCardRenderer {
     public func renderAlertHTML(for alert: AlertEvent, isCompact: Bool = true) -> String {
         let isSimulation = alert.isTest
         let headerColor = isSimulation ? "#ff9500" : "#ff3b30"
-        let headerBadge = isSimulation ? "🟠 SIMULATION — TEST" : "🔴 ALERTE OFFICIELLE"
+        let headerBadge = isSimulation ? "🟠 SIMULATION — TEST" : "🔴 INFORMATION ISRAËL"
         let subtitle = isSimulation ? "⚠️ TEST — PAS UNE ALERTE RÉELLE" : "Zone sous alerte : \(alert.affectedAreas.joined(separator: ", "))"
         
         let cityName = alert.cityName
@@ -153,7 +153,7 @@ public final class AlertMapViewController: UIViewController, MKMapViewDelegate {
         view.addSubview(topBar)
         
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = alert.isTest ? "🟠 SIMULATION CARTE ALERTE" : "🔴 ALERTE OFFICIELLE : \(alert.cityName)"
+        titleLabel.text = alert.isTest ? "🟠 SIMULATION CARTE ALERTE" : "🔴 INFORMATION ISRAËL : \(alert.cityName)"
         titleLabel.font = UIFont.systemFont(ofSize: 15, weight: .bold)
         titleLabel.textColor = alert.isTest ? .orange : UIColor(red: 1.0, green: 0.25, blue: 0.25, alpha: 1.0)
         topBar.addSubview(titleLabel)

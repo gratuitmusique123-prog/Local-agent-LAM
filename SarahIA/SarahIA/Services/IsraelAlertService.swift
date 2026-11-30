@@ -111,76 +111,30 @@ public final class IsraelAlertService: NSObject {
     // MARK: - Interrogation Directe des Alertes Officielles
     
     public func checkOfficialAlerts(completion: (([AlertEvent]) -> Void)? = nil) {
-        guard NetworkMonitor.shared.isOnline else {
-            completion?(self.activeAlerts)
-            return
-        }
-        
-        guard let url = URL(string: "https://www.oref.org.il/WarningMessages/alert/alerts.json") else {
-            completion?([])
-            return
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue("https://www.oref.org.il/", forHTTPHeaderField: "Referer")
-        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 5.0
-        
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
-            guard let self = self else { return }
-            guard let data = data, error == nil, !data.isEmpty else {
-                DispatchQueue.main.async { completion?(self.activeAlerts) }
-                return
-            }
-            
-            if let jsonString = String(data: data, encoding: .utf16) ?? String(data: data, encoding: .utf8),
-               !jsonString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                
-                if let jsonData = jsonString.data(using: .utf8),
-                   let dict = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
-                    
-                    let id = dict["id"] as? String ?? UUID().uuidString
-                    let title = dict["title"] as? String ?? "Alerte de Sécurité"
-                    let desc = dict["desc"] as? String ?? "Mise à l'abri requise"
-                    let rawAreas = dict["data"] as? [String] ?? []
-                    
-                    if !rawAreas.isEmpty {
-                        let primaryCityName = rawAreas.first ?? "Tel Aviv"
-                        let resolvedCity = IsraelCityDatabase.shared.resolveCity(from: primaryCityName)
-                        let coords = [resolvedCity?.latitude ?? 32.0853, resolvedCity?.longitude ?? 34.7818]
-                        
-                        let officialAlert = AlertEvent(
-                            id: id,
-                            timestamp: Date(),
-                            type: title,
-                            affectedAreas: rawAreas,
-                            source: "Commandement du Front intérieur",
-                            isOfficial: true,
-                            isTest: false,
-                            status: "active",
-                            coordinates: coords,
-                            descriptionText: desc,
-                            cityName: resolvedCity?.name ?? primaryCityName
-                        )
-                        
-                        DispatchQueue.main.async {
-                            self.handleIncomingOfficialAlert(officialAlert)
-                            completion?([officialAlert])
-                        }
-                        return
-                    }
-                }
-            }
-            
-            DispatchQueue.main.async {
+        RedAlertService.shared.checkAlerts { [weak self] alerts in
+            guard let self else { completion?([]); return }
+            guard RedAlertService.shared.lastCheckSucceeded else {
                 self.activeAlerts = []
                 completion?([])
+                return
             }
+            let events = alerts.compactMap { alert -> AlertEvent? in
+                guard let primary = alert.cities.first,
+                      let city = IsraelCityDatabase.shared.resolveCity(from: primary) else {
+                    // Unknown locations remain visible in the raw text feed, not on a false map pin.
+                    return nil
+                }
+                return AlertEvent(id: alert.id, timestamp: alert.timestamp, type: alert.title,
+                    affectedAreas: alert.cities, source: "Flux web oref.org.il · information complémentaire",
+                    isOfficial: false, isTest: false, status: "active",
+                    coordinates: [city.latitude, city.longitude], descriptionText: alert.description, cityName: primary)
+            }
+            self.activeAlerts = events
+            events.forEach { self.handleIncomingOfficialAlert($0) }
+            completion?(events)
         }
-        task.resume()
     }
-    
+
     private func handleIncomingOfficialAlert(_ alert: AlertEvent) {
         guard !lastAlertIDs.contains(alert.id) else { return }
         lastAlertIDs.insert(alert.id)
@@ -189,8 +143,6 @@ public final class IsraelAlertService: NSObject {
         if recentAlerts.count > 40 {
             recentAlerts.removeLast()
         }
-        activeAlerts = [alert]
-        
         HapticService.shared.notificationError()
         onNewOfficialAlertDetected?(alert)
     }

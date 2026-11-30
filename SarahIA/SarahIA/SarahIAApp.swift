@@ -160,10 +160,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SessionTimeoutManager.shared.checkAndResetSessionIfNeeded()
         NotificationService.shared.requestPermission()
         SarahWatchBridge.shared.resumePendingNotification()
+        if UserDefaults.standard.bool(forKey: "sarahIsraelAlertsEnabled") { RedAlertService.shared.startMonitoring() }
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
         SessionTimeoutManager.shared.recordAppBackgroundTime()
+        RedAlertService.shared.stopMonitoring()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
