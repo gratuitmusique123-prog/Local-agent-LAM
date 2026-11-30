@@ -85,3 +85,34 @@ jobs:
           echo "Volume logique des caches : $bytes octets" >> "$GITHUB_STEP_SUMMARY"
           echo "Erreurs : $errors" >> "$GITHUB_STEP_SUMMARY"
           [ "$errors" -eq 0 ]
+
+      - name: Supprimer tous les anciens builds termines (garde ceux en cours)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SELF_RUN: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files="$(mktemp)"
+          # Seulement les runs termines : les builds en file d'attente ou en cours restent.
+          gh api --paginate "repos/$REPO/actions/runs?status=completed&per_page=100" \
+            --jq '.workflow_runs[] | [.id, .name, .run_number, .conclusion] | @tsv' > "$files"
+
+          deleted=0
+          errors=0
+          while IFS=$'\t' read -r id name number conclusion; do
+            [ -n "$id" ] || continue
+            [ "$id" = "$SELF_RUN" ] && continue
+            if gh api -X DELETE "repos/$REPO/actions/runs/$id" --silent; then
+              echo "Build supprime : $name #$number ($conclusion)"
+              deleted=$((deleted + 1))
+            else
+              echo "::warning::Impossible de supprimer le build $name #$number"
+              errors=$((errors + 1))
+            fi
+          done < "$files"
+
+          echo "Anciens builds supprimes : $deleted" >> "$GITHUB_STEP_SUMMARY"
+          echo "Erreurs : $errors" >> "$GITHUB_STEP_SUMMARY"
