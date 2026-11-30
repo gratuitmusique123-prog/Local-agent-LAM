@@ -70,6 +70,7 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
                  error: Error?) {
         updateStatus(session)
+        DispatchQueue.main.async { SarahPushRelayClient.shared.syncWatchCredentials() }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {

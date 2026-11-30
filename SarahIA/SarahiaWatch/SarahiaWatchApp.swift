@@ -1,3 +1,4 @@
+import Security
 import SwiftUI
 import WatchKit
 import AVFoundation
@@ -510,7 +511,15 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
         guard WCSession.default.activationState == .activated, WCSession.default.isReachable else {
             if mode == "translate", !queuedStartNotice, WCSession.default.activationState == .activated {
                 queuedStartNotice = true
-                WCSession.default.transferUserInfo(["type": "watch.start", "mode": mode, "voice": phoneVoiceEnabled, "requestedAt": Date().timeIntervalSince1970])
+                let epoch = startEpoch
+                let info: [String: Any] = ["type": "watch.start", "mode": mode, "voice": phoneVoiceEnabled, "requestedAt": Date().timeIntervalSince1970]
+                SarahWatchPushRelay.requestStart { [weak self] accepted in
+                    DispatchQueue.main.async {
+                        guard let self, self.startEpoch == epoch, self.pendingStartMode != nil else { return }
+                        if accepted { self.message = "Notification push demandée. Ouvre l’iPhone." }
+                        else if WCSession.default.activationState == .activated { WCSession.default.transferUserInfo(info) }
+                    }
+                }
             }
             message = "Connexion à l’iPhone…"
             scheduleStartRetry()
@@ -748,10 +757,15 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String : Any]) {
+        SarahWatchPushRelay.store(applicationContext)
+    }
+
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
                  error: Error?) {
         DispatchQueue.main.async {
             self.reachable = state == .activated && session.isReachable
+            SarahWatchPushRelay.store(session.receivedApplicationContext)
             if let error = error { self.message = "WatchConnectivity : \(error.localizedDescription)" }
             self.attemptPendingStart()
         }
@@ -804,5 +818,46 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
             default: break
             }
         }
+    }
+}
+
+
+// Private pairing information received from the companion over WatchConnectivity.
+private enum SarahWatchPushRelay {
+    private static let service = "com.sarahia.watchPersonalRelay"
+    static func store(_ context: [String: Any]) {
+        guard let url = context["sarahPushRelayURL"] as? String, let secret = context["sarahPushRelaySecret"] as? String,
+              URL(string: url)?.scheme == "https", secret.utf8.count >= 32 else { return }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: "enrollment"]
+        SecItemDelete(query as CFDictionary)
+        var item = query
+        item[kSecValueData as String] = Data(secret.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        if SecItemAdd(item as CFDictionary, nil) == errSecSuccess {
+            UserDefaults.standard.set(url, forKey: "sarahWatchPushRelayURL")
+        }
+    }
+    static func requestStart(completion: @escaping (Bool) -> Void) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: "enrollment",
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data, let key = String(data: data, encoding: .utf8),
+              let base = UserDefaults.standard.string(forKey: "sarahWatchPushRelayURL"),
+              let url = URL(string: base + "/v1/watch-start"), url.scheme == "https" else {
+            completion(false); return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            guard error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                completion(false); return
+            }
+            completion(json["accepted"] as? Bool == true)
+        }.resume()
     }
 }

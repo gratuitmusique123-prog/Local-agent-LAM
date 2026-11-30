@@ -2085,6 +2085,9 @@ private struct AirPodsTranslationSettingsView: View {
 private struct SarahIsraelAlertSettingsView: View {
     @AppStorage("sarahIsraelAlertsEnabled") private var enabled = false
     @State private var status = ""
+    @ObservedObject private var relay = SarahPushRelayClient.shared
+    @State private var relayURL = SarahPushRelayClient.shared.serverURL
+    @State private var relaySecret = ""
     var body: some View {
         Form {
             Section("Alertes complémentaires") {
@@ -2094,14 +2097,27 @@ private struct SarahIsraelAlertSettingsView: View {
                             NotificationService.shared.requestPermission()
                             RedAlertService.shared.startMonitoring()
                         } else { RedAlertService.shared.stopMonitoring() }
+                        relay.refreshRegistrationIfConfigured()
                     }
-                Text("Surveillance du flux web pendant l’utilisation de l’application uniquement. Les notifications distantes ne sont pas encore configurées.")
+                Text(relay.registered ? "Relais inscrit. La réception réelle dépend du serveur, de la source et d’iOS." : "Surveillance pendant l’utilisation uniquement, tant que le relais distant n’est pas inscrit.")
                     .font(.footnote)
                 Button("Vérifier le flux") {
                     status = "Vérification…"
                     RedAlertService.shared.getSecurityStatusSummary { status = $0 }
                 }
                 if !status.isEmpty { Text(status).font(.footnote) }
+            }
+            Section("Notifications push · configuration unique") {
+                TextField("https://ton-relais.example", text: $relayURL)
+                    .textInputAutocapitalization(.never).disableAutocorrection(true).keyboardType(.URL)
+                SecureField("Clé d’inscription du relais", text: $relaySecret)
+                Button("Connecter le relais") {
+                    relay.configure(url: relayURL, secret: relaySecret)
+                    relaySecret = ""
+                }
+                Text(relay.status).font(.footnote)
+                Text("Nécessite un serveur personnel configuré et une application signée avec la capacité Push Notifications. Ne partage jamais la clé APNs.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Sécurité") {
                 Text("Sarah n’est pas un système officiel d’alerte. Les informations peuvent être retardées ou manquantes. Pour ta sécurité, utilise les alertes officielles et suis les instructions du Pikoud HaOref.")

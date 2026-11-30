@@ -106,8 +106,8 @@ public struct ContentView: View {
             // entièrement hors du thread principal afin que le premier appui sur le
             // mode vocal ouvre l'interface immédiatement.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
-                if engine.isInstalled { WhisperService.shared.prepareModel() }
-                else if !LiveTranslationSession.shared.isActive { showEngineInstaller = true }
+                // Do not keep a second inference context in RAM while the chat loads.
+                if !engine.isInstalled && !LiveTranslationSession.shared.isActive { showEngineInstaller = true }
                 // Packs de traduction Google hébreu ⇄ français (~60 Mo, une seule fois) :
                 // Google ne permet pas de les inclure dans l'app, Sarah les récupère dès le premier lancement.
                 TranslationEngine.shared.prepareOfflinePacks(for: ["he", "fr"])
@@ -313,7 +313,7 @@ final class SarahEnginePackInstaller: ObservableObject {
         return "Lite"
     }
     static var recommended: [Asset] {
-        [tier == "Performance" ? standardChat : liteChat, tier == "Lite" ? liteSpeech : standardSpeech]
+        [tier == "Lite" ? liteChat : standardChat, tier == "Lite" ? liteSpeech : standardSpeech]
     }
     private static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -328,7 +328,7 @@ final class SarahEnginePackInstaller: ObservableObject {
               size.int64Value == asset.size else { return nil }
         return url
     }
-    static var chatURL: URL? { installed(recommended[0]) ?? installed(liteChat) }
+    static var chatURL: URL? { installed(recommended[0]) }
     static var speechURL: URL? { installed(recommended[1]) ?? installed(liteSpeech) }
     static var ready: Bool { recommended.allSatisfy { installed($0) != nil } }
     static var downloadBytes: Int64 { recommended.filter { installed($0) == nil }.reduce(0) { $0 + $1.size } }
