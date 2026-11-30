@@ -112,6 +112,11 @@ public final class QwenLocalCodeRuntime {
         \(user)
         <|im_end|>
         <|im_start|>assistant
+        <think>
+
+        </think>
+
+
         """
 
         var tokenCapacity = max(256, prompt.utf8.count + 64)
@@ -250,9 +255,7 @@ public final class QwenLocalCodeRuntime {
             if position >= maxContext - 1 { break }
         }
 
-        let clean = result
-            .replacingOccurrences(of: "<|im_end|>", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = Self.stripThinking(result.replacingOccurrences(of: "<|im_end|>", with: ""))
 
         guard !clean.isEmpty else {
             throw NSError(
@@ -264,6 +267,21 @@ public final class QwenLocalCodeRuntime {
         return clean
     }
     #endif
+
+    /// Qwen3 peut écrire sa réflexion interne entre <think> et </think>.
+    /// Elle ne doit jamais être affichée : on ne garde que la réponse finale.
+    static func stripThinking(_ text: String) -> String {
+        var output = text
+        if let lastEnd = output.range(of: "</think>", options: .backwards) {
+            // La réponse finale est tout ce qui suit la dernière balise </think>.
+            output = String(output[lastEnd.upperBound...])
+        } else if let open = output.range(of: "<think>") {
+            // Réflexion coupée avant sa fin : rien d'affichable après <think>.
+            output = String(output[..<open.lowerBound])
+        }
+        output = output.replacingOccurrences(of: "<think>", with: "")
+        return output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 public final class AIService {
