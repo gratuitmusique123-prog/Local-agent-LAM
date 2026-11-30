@@ -282,39 +282,9 @@ jobs:
           set -euo pipefail
           IPA="$GITHUB_WORKSPACE/dist/SarahIA.ipa"
           unzip -Z -1 "$IPA" > "$RUNNER_TEMP/ipa-entries.txt"
-          grep -q '/SarahIA.app/SarahIA
-
-      - name: Publish permanent website IPA
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: sarah-ia-latest-fix
-          name: 'Local Agent LLM pour iPhone et Apple Watch'
-          body: 'IPA avec signature ad hoc. Pour installer la bêta sur iPhone et Apple Watch, utilisez la version signée distribuée par TestFlight.'
-          files: dist/SarahIA.ipa
-          overwrite_files: true
-          draft: false
-          prerelease: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
- "$RUNNER_TEMP/ipa-entries.txt"
+          grep -q '/SarahIA.app/SarahIA$' "$RUNNER_TEMP/ipa-entries.txt"
           grep -q '/Watch/SarahiaWatch.app/' "$RUNNER_TEMP/ipa-entries.txt"
-          if grep -Ei '\.(gguf|safetensors)$|/ggml-.*\.bin
-
-      - name: Publish permanent website IPA
-        if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: sarah-ia-latest-fix
-          name: 'Local Agent LLM pour iPhone et Apple Watch'
-          body: 'IPA avec signature ad hoc. Pour installer la bêta sur iPhone et Apple Watch, utilisez la version signée distribuée par TestFlight.'
-          files: dist/SarahIA.ipa
-          overwrite_files: true
-          draft: false
-          prerelease: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
- "$RUNNER_TEMP/ipa-entries.txt"; then
+          if grep -Ei '\.(gguf|safetensors)$|/ggml-.*\.bin$' "$RUNNER_TEMP/ipa-entries.txt"; then
             echo 'Unexpected model weights in lightweight IPA'; exit 1
           fi
           ls -lh "$IPA"
