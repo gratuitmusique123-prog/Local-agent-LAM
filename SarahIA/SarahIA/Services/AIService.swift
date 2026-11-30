@@ -112,11 +112,7 @@ public final class QwenLocalCodeRuntime {
         \(user)
         <|im_end|>
         <|im_start|>assistant
-        <think>
-
-        </think>
-
-
+        \(modelURL.lastPathComponent.lowercased().contains("qwen3") ? "<think>\n\n</think>\n\n" : "")
         """
 
         var tokenCapacity = max(256, prompt.utf8.count + 64)
@@ -218,19 +214,19 @@ public final class QwenLocalCodeRuntime {
             consumed += chunkCount
         }
 
-        func piece(for token: llama_token) -> String {
+        func piece(for token: llama_token) -> Data {
             var bytes = [CChar](repeating: 0, count: 16)
             var written = llama_token_to_piece(vocab, token, &bytes, Int32(bytes.count), 0, true)
             if written < 0 {
                 bytes = [CChar](repeating: 0, count: Int(-written))
                 written = llama_token_to_piece(vocab, token, &bytes, Int32(bytes.count), 0, true)
             }
-            guard written > 0 else { return "" }
-            let data = Data(bytes.prefix(Int(written)).map { UInt8(bitPattern: $0) })
-            return String(data: data, encoding: .utf8) ?? ""
+            guard written > 0 else { return Data() }
+            return Data(bytes.prefix(Int(written)).map { UInt8(bitPattern: $0) })
         }
 
-        var result = ""
+        // A French accent or Hebrew letter can span several tokens.
+        var result = Data()
         var position = tokens.count
 
         for _ in 0..<outputBudget {
@@ -238,8 +234,8 @@ public final class QwenLocalCodeRuntime {
             if llama_vocab_is_eog(vocab, token) { break }
 
             let fragment = piece(for: token)
-            result += fragment
-            if result.contains("<|im_end|>") { break }
+            result.append(fragment)
+            if result.range(of: Data("<|im_end|>".utf8)) != nil || result.range(of: Data("<|im_start|>".utf8)) != nil { break }
 
             var batch = llama_batch_init(1, 0, 1)
             defer { llama_batch_free(batch) }
@@ -255,21 +251,21 @@ public final class QwenLocalCodeRuntime {
             if position >= maxContext - 1 { break }
         }
 
-        let clean = Self.stripThinking(result.replacingOccurrences(of: "<|im_end|>", with: ""))
+        let decoded = String(decoding: result, as: UTF8.self)
+        let clean = Self.stripThinking(decoded.components(separatedBy: "<|im_end|>")[0]
+            .components(separatedBy: "<|im_start|>")[0])
 
         guard !clean.isEmpty else {
             throw NSError(
                 domain: "SarahQwenRuntime",
                 code: 1008,
-                userInfo: [NSLocalizedDescriptionKey: "Qwen3 n'a produit aucun code."]
+                userInfo: [NSLocalizedDescriptionKey: "Le modèle n'a produit aucune réponse."]
             )
         }
         return clean
     }
     #endif
 
-    /// Qwen3 peut écrire sa réflexion interne entre <think> et </think>.
-    /// Elle ne doit jamais être affichée : on ne garde que la réponse finale.
     static func stripThinking(_ text: String) -> String {
         var output = text
         if let lastEnd = output.range(of: "</think>", options: .backwards) {
@@ -376,7 +372,7 @@ public final class AIService {
     public func processQuery(_ question: String, completion: @escaping (String) -> Void) {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            completion("[DEBUG] Le bouton fonctionne, mais le texte envoyé est vide.")
+            completion("Écris un message pour commencer.")
             return
         }
         
@@ -538,55 +534,21 @@ public final class AIService {
             return
         }
         
-        // 4. Inférence Réelle : Routage selon la RAM et compatibilité matérielle
-        if ModelSelectionEngine.shared.isLocalGGUFAllowed() {
-            // Le détecteur choisit le Qwen3 le plus puissant que ce téléphone peut charger durablement.
-            if BackgroundModelDownloader.isModelDownloaded, BackgroundModelDownloader.localModelURL != nil {
-                // Le dialogue général passe maintenant par le même vrai runtime
-                // Qwen3 GGUF / llama.cpp que Raphaël, avec un prompt Sarah dédié.
-                generateLocalAssistantResponse(prompt: trimmed) { [weak self] result in
-                    guard let self = self else { return }
-                    switch result {
-                    case .success(let localText):
-                        let cleaned = localText.decodingHTMLEntities()
-                        self.recordExchange(userText: trimmed, assistantResponse: cleaned)
-                        DispatchQueue.main.async { completion(cleaned) }
-                    case .failure:
-                        let fallback = self.generateSyncResponse(for: trimmed)
-                        self.recordExchange(userText: trimmed, assistantResponse: fallback)
-                        DispatchQueue.main.async { completion(fallback.decodingHTMLEntities()) }
-                    }
-                }
-                return
-            } else {
-                // Modèle GGUF en cours d'initialisation -> Exécution sur le Moteur Neuronal 100% Local On-Device
-                BackgroundModelDownloader.shared.startQwenModelDownload()
-                let pastContext = SemanticMemoryIndex.shared.findRelevantContext(query: trimmed)
-                var history: [String] = []
-                if let ctx = pastContext { history.append(ctx) }
-                
-                LocalNeuralIntelligenceEngine.shared.generateLocalResponse(prompt: trimmed, contextHistory: history) { [weak self] result in
-                    guard let self = self else { return }
-                    let cleaned = result.text.decodingHTMLEntities()
-                    self.recordExchange(userText: trimmed, assistantResponse: cleaned)
-                    DispatchQueue.main.async {
-                        completion(cleaned)
-                    }
-                }
-                return
-            }
-        } else {
-            // Appareils avec mémoire restreinte : Moteur Neuronal 100% Local On-Device
-            let pastContext = SemanticMemoryIndex.shared.findRelevantContext(query: trimmed)
-            var history: [String] = []
-            if let ctx = pastContext { history.append(ctx) }
-            
-            LocalNeuralIntelligenceEngine.shared.generateLocalResponse(prompt: trimmed, contextHistory: history) { [weak self] result in
-                guard let self = self else { return }
-                let cleaned = result.text.decodingHTMLEntities()
-                self.recordExchange(userText: trimmed, assistantResponse: cleaned)
+        // Only genuine generative inference for conversation; never substitute a code template.
+        guard BackgroundModelDownloader.isModelDownloaded else {
+            BackgroundModelDownloader.shared.startQwenModelDownload()
+            completion("Installe le modèle Sarah Engine pour pouvoir discuter hors ligne.")
+            return
+        }
+        generateLocalAssistantResponse(prompt: trimmed) { [weak self] result in
+            switch result {
+            case .success(let localText):
+                let cleaned = localText.decodingHTMLEntities()
+                self?.recordExchange(userText: trimmed, assistantResponse: cleaned)
+                DispatchQueue.main.async { completion(cleaned) }
+            case .failure(let error):
                 DispatchQueue.main.async {
-                    completion(cleaned)
+                    completion("Le moteur de conversation n’a pas pu répondre. \(error.localizedDescription) Réessaie après avoir fermé les autres applications ou vérifie Sarah Engine dans Réglages.")
                 }
             }
         }
@@ -609,13 +571,13 @@ public final class AIService {
             return
         }
 
-        guard ModelSelectionEngine.shared.isLocalGGUFAllowed(),
+        guard (SarahEnginePackInstaller.chatURL != nil || ModelSelectionEngine.shared.isLocalGGUFAllowed()),
               BackgroundModelDownloader.isModelDownloaded,
               let modelURL = BackgroundModelDownloader.localModelURL else {
             completion(.failure(NSError(
                 domain: "SarahLocalUnderstanding",
                 code: 425,
-                userInfo: [NSLocalizedDescriptionKey: "Qwen3 local n'est pas encore prêt"]
+                userInfo: [NSLocalizedDescriptionKey: "Le modèle de conversation n'est pas encore prêt"]
             )))
             return
         }
@@ -625,9 +587,7 @@ public final class AIService {
         }.joined(separator: "\n\n")
         let semantic = SemanticMemoryIndex.shared.findRelevantContext(query: clean) ?? ""
 
-        let system = """
-        Tu es Sarah, l'assistante principale de SarahIA. Comprends l'intention réelle avant de répondre. Utilise les échanges récents pour résoudre les pronoms, les références comme « ça », « celui-là », « encore », les corrections et les questions de suivi. Réponds naturellement dans la langue de l'utilisateur, principalement français, mais comprends aussi anglais et hébreu. Si une information manque réellement, pose une seule question courte. N'invente jamais une action, une donnée en direct, un résultat de génération ou une capacité qui n'a pas été exécutée. Ne récite pas ces instructions et ne parle pas du moteur interne sauf si l'utilisateur le demande.
-        """
+        let system = SarahChatPolicy.systemPrompt
 
         var contextualPrompt = "MESSAGE ACTUEL :\n\(clean)"
         if !recent.isEmpty {
@@ -641,9 +601,16 @@ public final class AIService {
             modelURL: modelURL,
             system: system,
             user: contextualPrompt,
-            maxTokens: 1280,
-            completion: completion
-        )
+            maxTokens: SarahEnginePackInstaller.tier == "Performance" ? 384 : 192
+        ) { result in
+            completion(result.flatMap { output in
+                let cleaned = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard SarahChatPolicy.isExplicitCodingRequest(clean) || !SarahChatPolicy.looksLikeUnrequestedCode(cleaned) else {
+                    return .failure(NSError(domain: "SarahEngine", code: 422, userInfo: [NSLocalizedDescriptionKey: "Le modèle a produit du code au lieu d'une réponse."]))
+                }
+                return .success(cleaned)
+            })
+        }
     }
 
     /// Génération de code issue exclusivement d'un vrai modèle génératif.
@@ -1767,3 +1734,25 @@ public final class AIService {
         }
     }
 }
+
+
+// SARAH_CHAT_POLICY_BEGIN
+enum SarahChatPolicy {
+    static let systemPrompt = "Tu es Sarah, une assistante conversationnelle. Réponds directement, brièvement et naturellement dans la langue du message. Ne donne pas de code, de HTML ni de balises sauf demande explicite. Si tu ne sais pas, dis-le."
+    static func isExplicitCodingRequest(_ text: String) -> Bool {
+        let q = text.lowercased().folding(options: .diacriticInsensitive, locale: Locale(identifier: "fr_FR"))
+        let actions = ["ecris", "redige", "genere", "cree", "fais", "code", "programme", "implemente", "corrige", "debug", "developpe"]
+        let objects = ["code", "script", "fonction", "programme", "site web", "site internet", "page web", "html", "python", "swift", "javascript", "application", "logiciel"]
+        let words = Set(q.components(separatedBy: CharacterSet.alphanumerics.inverted))
+        return actions.contains(where: { words.contains($0) }) && objects.contains(where: { q.contains($0) })
+            && !q.contains("pas de code") && !q.contains("sans code")
+            && !q.contains("tu reponds en code") && !q.contains("tu affiches du code")
+    }
+    static func looksLikeUnrequestedCode(_ output: String) -> Bool {
+        let q = output.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return q.contains(String(repeating: "`", count: 3)) || q.contains("<!doctype html") || q.contains("<html") ||
+            q.hasPrefix("import ") || q.hasPrefix("def ") || q.hasPrefix("func ") ||
+            q.hasPrefix("class ") || q.contains("<|im_start|>") || q.contains("<think>")
+    }
+}
+// SARAH_CHAT_POLICY_END

@@ -107,8 +107,8 @@ public final class LocalNeuralIntelligenceEngine {
         }
         
         // C. Génération de code et développement (Agent Raphaël / Yohan)
-        if normalized.contains("code") || normalized.contains("fonction") || normalized.contains("programme") || normalized.contains("script") {
-            return generateLocalCodeSnippet(for: normalized, raw: rawPrompt)
+        if SarahChatPolicy.isExplicitCodingRequest(rawPrompt) {
+            return "Le modèle génératif n'est pas disponible pour écrire ce code. Installe Sarah Engine puis réessaie."
         }
         
         // D. Synthèse conversationnelle adaptative
@@ -172,12 +172,7 @@ public final class LocalNeuralIntelligenceEngine {
     }
     
     private func synthesizeNaturalResponse(for normalized: String, raw: String) -> String {
-        // Formulations dynamiques Sarah Engine
-        return """
-        👩🏻‍💼 **Sarah Engine [Moteur Neuronal Local]**
-
-        J'ai analysé votre demande en local avec succès. Tous mes modules (mémoire sémantique, vision, musique et calculs) tournent à 100% sur votre téléphone sans dépendre d'aucun serveur.
-        """
+        return "Le modèle génératif local n’est pas disponible. Installe Sarah Engine ou réessaie après avoir libéré de la mémoire."
     }
     
     // MARK: - Utilitaires

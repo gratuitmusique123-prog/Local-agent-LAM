@@ -1,0 +1,33 @@
+name: Sarah Engine real inference regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'SarahIA/**'
+      - '.github/scripts/test_sarah_engine.py'
+      - '.github/workflows/sarah-engine-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [lite, standard]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU inference runtime
+        env:
+          CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_OPENMP=ON'
+          CMAKE_BUILD_PARALLEL_LEVEL: '2'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --prefer-binary llama-cpp-python==0.3.16
+      - name: Download verified models and execute real French chat tests
+        run: python .github/scripts/test_sarah_engine.py ${{ matrix.model }}

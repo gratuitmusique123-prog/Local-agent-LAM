@@ -323,7 +323,8 @@ final class SarahEnginePackInstaller: ObservableObject {
         let url = directory.appendingPathComponent(asset.name)
         let marker = directory.appendingPathComponent(asset.name + ".verified")
         guard (try? String(contentsOf: marker, encoding: .utf8)) == asset.sha,
-              let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber,
               size.int64Value == asset.size else { return nil }
         return url
     }
@@ -398,7 +399,6 @@ final class SarahEnginePackInstaller: ObservableObject {
                 isInstalled = Self.ready
                 status = isInstalled ? "Sarah Engine installé" : "Installation incomplète"
                 if isInstalled {
-                    WhisperService.shared.prepareModel()
                     TranslationEngine.shared.prepareOfflinePacks(for: ["he", "fr"])
                 }
             } catch {
@@ -429,7 +429,7 @@ private final class SarahEngineDownloadProgress: NSObject, URLSessionDownloadDel
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) { update(totalBytesWritten) }
 }
-private struct SarahEngineInstallerView: View {
+struct SarahEngineInstallerView: View {
     @ObservedObject var engine: SarahEnginePackInstaller
     @Environment(\.dismiss) private var dismiss
     @State private var more = false
@@ -454,7 +454,7 @@ private struct SarahEngineInstallerView: View {
                     Button {
                         if engine.isInstalled { dismiss() } else { engine.install() }
                     } label: {
-                        Label(engine.isInstalled ? "Commencer" : "Installer Sarah Engine", systemImage: engine.isInstalled ? "checkmark" : "arrow.down.circle.fill")
+                        Label(engine.isInstalled ? "Commencer" : "Installer le modèle", systemImage: engine.isInstalled ? "checkmark" : "arrow.down.circle.fill")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                             .background(LinearGradient(colors: [.blue, .indigo], startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 18))
                     }.buttonStyle(.plain)

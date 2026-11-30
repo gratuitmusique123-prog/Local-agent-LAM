@@ -1558,6 +1558,8 @@ private struct TranslationEngineSettingsCard: View {
 @available(iOS 15.0, *)
 private struct SarahEngineSettingsView: View {
     @ObservedObject var viewModel: ChatViewModel
+    @StateObject private var engineInstaller = SarahEnginePackInstaller.shared
+    @State private var showInstaller = false
     @AppStorage("sarahCodingEndpoint") private var codingEndpoint: String = ""
 
     private let imageProfile = SarahGenerativeModelCatalog.imageProfile()
@@ -1573,6 +1575,16 @@ private struct SarahEngineSettingsView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 16) {
+                    Button {
+                        showInstaller = true
+                    } label: {
+                        Label(engineInstaller.isInstalled ? "Sarah Engine installé" : "Installer le modèle", systemImage: "arrow.down.circle.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Color.blue, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain)
+                    .sheet(isPresented: $showInstaller) { SarahEngineInstallerView(engine: engineInstaller) }
+
                     engineCard(
                         icon: "cpu.fill",
                         tint: .cyan,

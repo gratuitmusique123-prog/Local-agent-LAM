@@ -73,7 +73,8 @@ public final class MultiAgentCoordinator {
         // par défaut, mais une demande qui cite un spécialiste doit être routée
         // vers celui-ci (ex. « Raphaël, génère un site Internet »).
         let detectedAgent = detectTargetAgent(normalized: normalized)
-        let resolvedAgent = explicitAgent ?? (detectedAgent == .sarah ? sourceAgent : detectedAgent)
+        // Don't keep the code agent for unrelated messages after a coding task.
+        let resolvedAgent = explicitAgent ?? (detectedAgent == .sarah && sourceAgent != .esther ? sourceAgent : detectedAgent)
         
         // 2.5 Détection de question sur l'identité ("Tu es qui ?", "Qui es-tu ?", "C'est quoi les noms des agents ?", "Quels sont les agents ?")
         if let identityResponse = evaluateAgentIdentityAndTeam(normalized: normalized, activeAgent: resolvedAgent) {
@@ -384,28 +385,19 @@ public final class MultiAgentCoordinator {
         
         // Yohan / Yoann (Traduction Français <-> Hébreu)
         if normalized.contains("yohan") || normalized.contains("yoann") || normalized.contains("yoan") || normalized.contains("johan") ||
-           normalized.contains("en hebreu") || normalized.contains("en francais") ||
            normalized.contains("traduis") || normalized.contains("traduit") ||
            normalized.contains("comment on dit") || normalized.contains("comment dit on") ||
            YohanLexiconEngine.shared.isHebrew(normalized) {
             return .yohan
         }
         
-        // Esther (Code, VAI Coding, Shortcuts, HTML/JS, Swift, Python, Figma)
-        if normalized.contains("esther") || normalized.contains("raphael") ||
-           normalized.contains("agent developpeur") || normalized.contains("developpeur") ||
-           normalized.contains("agent de codage") || normalized.contains("agent code") ||
-           normalized.contains("code") || normalized.contains("programme") ||
-           normalized.contains("site web") || normalized.contains("site internet") ||
-           normalized.contains("website") || normalized.contains("page web") ||
-           normalized.contains("frontend") || normalized.contains("javascript") ||
-           normalized.contains("html") || normalized.contains("swift") ||
-           normalized.contains("python") || normalized.contains("figma") ||
-           normalized.contains("stitch") || normalized.contains("calculatrice") ||
-           normalized.contains("composant web") || normalized.contains("studio") {
+        // Only explicit coding requests should activate the code generator.
+        if SarahChatPolicy.isExplicitCodingRequest(normalized) ||
+           normalized == "raphael" || normalized == "esther" ||
+           normalized.hasPrefix("raphael ") || normalized.hasPrefix("esther ") {
             return .esther
         }
-        
+
         // Tom (Histoire, Géopolitique depuis 1948, Conflits, Débats, Wikipédia, Ve République)
         if normalized.contains("tom") ||
            normalized.contains("histoire") || normalized.contains("geopolitique") ||
