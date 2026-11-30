@@ -148,11 +148,12 @@ public final class QwenLocalCodeRuntime {
         }
         tokens = Array(tokens.prefix(Int(tokenCount)))
 
-        let outputBudget = max(256, min(maxTokens, 4096))
-        let maxContext = 8192
+        let maxContext = SarahEnginePackInstaller.tier == "Performance" ? 4096 : 2048
+        let outputBudget = max(128, min(maxTokens, maxContext / 2))
         let maxPromptTokens = max(512, maxContext - outputBudget - 64)
         if tokens.count > maxPromptTokens {
-            tokens = Array(tokens.prefix(maxPromptTokens))
+            // Keep the latest user request at the end of the prompt.
+            tokens = Array(tokens.suffix(maxPromptTokens))
         }
 
         var contextParams = llama_context_default_params()

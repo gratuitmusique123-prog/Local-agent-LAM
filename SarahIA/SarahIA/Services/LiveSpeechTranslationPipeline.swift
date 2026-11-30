@@ -856,7 +856,7 @@ final class LiveWhisperTranscriber {
     private var context: OpaquePointer?
 
     private static var modelURL: URL? {
-        Bundle.main.url(forResource: "ggml-base", withExtension: "bin", subdirectory: "WhisperModels")
+        SarahEnginePackInstaller.speechURL ?? Bundle.main.url(forResource: "ggml-base", withExtension: "bin", subdirectory: "WhisperModels")
     }
 
     /// Vrai si Whisper et son modèle sont présents dans l'app.

@@ -711,7 +711,10 @@ public final class ChatViewModel: ObservableObject {
         }
     }
     
+    private var textRequestID: UUID?
+
     public func cancelCurrentGeneration() {
+        textRequestID = nil
         haptics.buttonTap()
         isTyping = false
         voiceStatus = .idle
@@ -782,13 +785,23 @@ public final class ChatViewModel: ObservableObject {
         // Routage intelligent vers l'un des 4 agents (Sarah, Tom, Raphaël, Yohan) avec préservation du contexte
         let currentSelectedAgent = activeAgent
         let responseConversationID = currentConversationId
+        let requestID = UUID()
+        textRequestID = requestID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            guard let self, self.textRequestID == requestID, self.currentConversationId == responseConversationID else { return }
+            self.textRequestID = nil
+            self.isTyping = false
+            self.voiceStatus = .idle
+            self.appendMessage(Message(content: "La réponse a pris trop de temps. Vérifie que Sarah Engine est installé et réessaie.", isFromUser: false))
+        }
         multiAgentCoordinator.routeAndProcess(query: text, currentAgent: currentSelectedAgent) { [weak self] response in
             guard let self = self else { return }
             
             DispatchQueue.main.async {
                 // Une réponse calculée pour une ancienne discussion ne doit jamais réapparaître
                 // dans un nouveau chat après un redémarrage, un archivage ou un changement de fil.
-                guard self.currentConversationId == responseConversationID else { return }
+                guard self.currentConversationId == responseConversationID, self.textRequestID == requestID else { return }
+                self.textRequestID = nil
                 // Basculer l'agent actif selon la décision de routage / passation de main
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
                     self.activeAgent = response.agent

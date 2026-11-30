@@ -57,7 +57,7 @@ public final class LiveTranslationSession: ObservableObject {
 
     // MARK: - Démarrage / arrêt
 
-    public func start() { startPhone(voiceEnabled: languagePair.isVoiceEnabled, preferWatch: true) }
+    public func start() { startPhone(voiceEnabled: languagePair.isVoiceEnabled, preferWatch: false) }
 
     public func startPhone(voiceEnabled: Bool, preferWatch: Bool = false, headphonesOnly: Bool = false) {
         guard !isActive && !isStarting else { return }

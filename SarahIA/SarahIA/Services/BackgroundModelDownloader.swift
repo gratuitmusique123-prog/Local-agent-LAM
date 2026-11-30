@@ -37,6 +37,7 @@ public final class BackgroundModelDownloader: NSObject {
     
     /// Chemin vers le fichier GGUF local dans Application Support
     public static var localModelURL: URL? {
+        if let installed = SarahEnginePackInstaller.chatURL { return installed }
         let fileManager = FileManager.default
         guard let appSupportDir = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
@@ -59,8 +60,9 @@ public final class BackgroundModelDownloader: NSObject {
     
     /// Vérifie si le modèle Qwen3 recommandé est déjà téléchargé.
     public static var isModelDownloaded: Bool {
-        guard let url = localModelURL else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        guard let url = localModelURL, let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        return (try? file.read(upToCount: 4)) == Data([0x47, 0x47, 0x55, 0x46])
     }
     
     /// Lance le téléchargement du modèle Qwen3 adapté au profil matériel détecté.
@@ -72,35 +74,11 @@ public final class BackgroundModelDownloader: NSObject {
             }
             return
         }
-        guard ModelSelectionEngine.shared.isLocalGGUFAllowed() else {
-            let error = NSError(domain: "com.sarahia.downloader", code: 403, userInfo: [NSLocalizedDescriptionKey: "Téléchargement interdit : RAM insuffisante (<= 2 Go). Utilisation du Cloud Fallback requise."])
-            onCompletion?(.failure(error))
-            return
+        // One explicit installer owns model downloads; do not silently fetch old weights.
+        DispatchQueue.main.async { [weak self] in
+            NotificationCenter.default.post(name: Notification.Name("SarahEngineInstallRequested"), object: nil)
+            self?.onCompletion?(.failure(NSError(domain: "SarahEngine", code: 425, userInfo: [NSLocalizedDescriptionKey: "Installez Sarah Engine pour continuer."])))
         }
-
-        guard hasEnoughDiskSpaceForRecommendedModel() else {
-            let error = NSError(domain: "com.sarahia.downloader", code: 507, userInfo: [NSLocalizedDescriptionKey: "Espace de stockage insuffisant pour préparer Sarah hors ligne."])
-            onCompletion?(.failure(error))
-            return
-        }
-        
-        guard let url = URL(string: ModelSelectionEngine.shared.recommendedDownloadURL) else {
-            let error = NSError(domain: "com.sarahia.downloader", code: 400, userInfo: [NSLocalizedDescriptionKey: "URL HuggingFace invalide."])
-            onCompletion?(.failure(error))
-            return
-        }
-        
-        isDownloading = true
-        NotificationCenter.default.post(name: NSNotification.Name("SarahModelDownloadStarted"), object: nil)
-        
-        if let resumeData = resumeData {
-            print("🔄 [BackgroundModelDownloader] Reprise du téléchargement Qwen3...")
-            downloadTask = session.downloadTask(withResumeData: resumeData)
-        } else {
-            print("🚀 [BackgroundModelDownloader] Démarrage du téléchargement HuggingFace : \(url.absoluteString)")
-            downloadTask = session.downloadTask(with: url)
-        }
-        downloadTask?.resume()
     }
 
     /// Vérifie la place libre avant de lancer un téléchargement en arrière-plan.

@@ -15,6 +15,7 @@ public struct LiveTranslationView: View {
     @State private var choice: AudioChoice?
     @State private var showTranscript = false
     @State private var watchRequested = false
+    @State private var watchRequestTime: Date?
     @State private var textOnly = false
     @State private var headphonesMode = false
     private let devicePoll = Timer.publish(every: 0.6, on: .main, in: .common).autoconnect()
@@ -109,8 +110,13 @@ public struct LiveTranslationView: View {
         guard !session.isActive else { showTranscript = true; return }
         switch choice {
         case .watch:
+            if let time = watchRequestTime, Date().timeIntervalSince(time) > 15 {
+                watchRequested = false
+                watchRequestTime = nil
+            }
             if watch.isWatchInstalled && watch.isWatchReachable && !watchRequested {
                 watchRequested = SarahWatchBridge.shared.requestStart()
+                watchRequestTime = watchRequested ? Date() : nil
             }
         case .headphones:
             if LiveTranslationSession.headphonesConnected {
@@ -126,6 +132,7 @@ public struct LiveTranslationView: View {
         choice = nil
         if watchRequested { SarahWatchBridge.shared.requestStop() }
         watchRequested = false
+        watchRequestTime = nil
         textOnly = true
         headphonesMode = false
         showTranscript = true
@@ -166,6 +173,7 @@ public struct LiveTranslationView: View {
                         if watchRequested { SarahWatchBridge.shared.requestStop() }
                         self.choice = nil
                         watchRequested = false
+                        watchRequestTime = nil
                     }.buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -199,6 +207,7 @@ public struct LiveTranslationView: View {
             HapticService.shared.buttonTap()
             choice = device
             watchRequested = false
+            watchRequestTime = nil
             checkDevices()
         } label: {
             VStack(spacing: 5) {
@@ -351,7 +360,15 @@ public struct LiveTranslationView: View {
         .padding(.horizontal, 10)
         .overlay(alignment: .top) {
             if let error = session.lastError {
-                Text(error).font(.system(size: 10))
+                Button {
+                    session.stop()
+                    showTranscript = false
+                    choice = nil
+                    watchRequested = false
+                    watchRequestTime = nil
+                } label: {
+                    Text(error + " · Réessayer").font(.system(size: 10))
+                }
                     .foregroundStyle(.orange)
                     .lineLimit(2).offset(y: -22)
             }

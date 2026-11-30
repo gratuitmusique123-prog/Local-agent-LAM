@@ -368,7 +368,7 @@ public final class WhisperService: ObservableObject {
     private func ensureModelLoaded() throws {
         if context != nil { return }
 
-        guard let modelURL = Bundle.main.url(
+        guard let modelURL = SarahEnginePackInstaller.speechURL ?? Bundle.main.url(
             forResource: "ggml-base",
             withExtension: "bin",
             subdirectory: "WhisperModels"
@@ -376,7 +376,7 @@ public final class WhisperService: ObservableObject {
             throw NSError(
                 domain: "SarahIA.Whisper",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Le modèle OpenAI Whisper n'est pas inclus dans cette installation."]
+                userInfo: [NSLocalizedDescriptionKey: "Installez Sarah Engine pour activer la reconnaissance vocale hors ligne."]
             )
         }
 
