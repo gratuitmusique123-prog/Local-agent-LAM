@@ -330,11 +330,9 @@ public struct LiveTranslationView: View {
 
     private var footer: some View {
         HStack {
-            Button { showKeyboardNotice = true } label: {
-                Image(systemName: "keyboard")
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(.white.opacity(0.12)))
-            }
+            // Bouton clavier retiré tant que la saisie au clavier n'existe pas :
+            // un bouton sans fonction est refusé par la vérification App Store (2.1).
+            Color.clear.frame(width: 38, height: 38)
             Spacer()
             Button { session.toggleMute() } label: {
                 Image(systemName: session.isMuted ? "mic.slash.fill" : "mic.fill")
