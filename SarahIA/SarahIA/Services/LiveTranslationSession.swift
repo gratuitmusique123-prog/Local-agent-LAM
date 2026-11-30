@@ -25,6 +25,8 @@ public final class LiveTranslationSession: ObservableObject {
     @Published public private(set) var microphoneSource: MicrophoneSource = .iphone
 
     public enum MicrophoneSource: String { case iphone = "iPhone", watch = "Apple Watch" }
+    private(set) var watchSessionStartedAt = Date.distantPast
+    private let watchLinkNotice = "Liaison Apple Watch momentanément indisponible."
     // Invalide une autorisation micro qui arrive après la fermeture de la vue.
     private var startupEpoch = 0
     private var isStarting = false
@@ -99,6 +101,7 @@ public final class LiveTranslationSession: ObservableObject {
         isStarting = false
         lastError = nil
         microphoneSource = .watch
+        watchSessionStartedAt = Date()
         isMuted = false
         muteLock.lock()
         audioThreadMuted = false
@@ -126,6 +129,7 @@ public final class LiveTranslationSession: ObservableObject {
         let muted = audioThreadMuted
         muteLock.unlock()
         guard isActive, microphoneSource == .watch, !muted else { return }
+        if lastError == watchLinkNotice { lastError = nil }
         let bytes = [UInt8](packet.dropFirst(4))
         let count = bytes.count / 2
         guard count > 0,
@@ -147,8 +151,9 @@ public final class LiveTranslationSession: ObservableObject {
 
     public func watchDisconnected() {
         if isActive && microphoneSource == .watch {
-            lastError = "Connexion Apple Watch perdue. Rouvre Sarahia sur la montre."
-            stop()
+            // Reachability from phone to watch is not proof that watch-to-phone audio stopped.
+            // Preserve the pipeline and transcript across screen sleep / temporary disconnects.
+            lastError = watchLinkNotice
         }
     }
 

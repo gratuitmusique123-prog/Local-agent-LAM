@@ -443,9 +443,8 @@ private struct WatchAgentsView: View {
     }
 }
 
-/// MVP: WatchConnectivity transporte des blocs PCM mono 16 kHz dans les DEUX
-/// applications ouvertes. Ce transport n'est PAS garanti lorsque la montre
-/// ou l'iPhone suspend l'application. Ne pas prétendre à une écoute perpétuelle.
+/// WatchConnectivity transporte les blocs PCM mono 16 kHz en temps réel.
+/// La capture est indépendante de l'écran; le transport peut être suspendu par watchOS.
 final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var reachable = false
     @Published private(set) var isRecording = false
@@ -460,10 +459,8 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
     private let sendQueue = DispatchQueue(label: "sarahia.watch.audio", qos: .userInitiated)
     private var mode = "translate"
     var activeMode: String { mode }
-    private var inBackground = false
-    private var disconnectTimeout: DispatchWorkItem?
     private var tapInstalled = false
-    private let reminderIDs = ["translate-live-reminder-1", "translate-live-reminder-2"]
+    private var sessionStartedAt = Date.distantPast
     private let pendingAudio = DispatchSemaphore(value: 4)
     private var pendingStartMode: String?
     @Published private(set) var isStarting = false
@@ -485,6 +482,7 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
     func start(mode: String) {
         guard !isRecording, !isStarting else { return }
         self.mode = mode
+        sessionStartedAt = Date()
         recognizedText = ""
         frenchText = ""
         guard WCSession.isSupported() else {
@@ -579,7 +577,8 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
     private func startAudioCapture(mode: String) {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default)
+            // Translate Live only records on the watch; the iPhone plays the translation.
+            try session.setCategory(mode == "translate" ? .record : .playAndRecord, mode: .default)
             try session.setActive(true)
 
             let input = audioEngine.inputNode
@@ -623,11 +622,7 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
             isStarting = false
             isRecording = true
             message = "Micro Apple Watch actif"
-            if mode == "translate" {
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-                if inBackground { scheduleReminders() }
-            }
-            if mode != "translate", WCSession.default.activationState == .activated, WCSession.default.isReachable {
+             if mode != "translate", WCSession.default.activationState == .activated, WCSession.default.isReachable {
                 WCSession.default.sendMessage(["type": "watch.start", "mode": mode, "voice": phoneVoiceEnabled],
                     replyHandler: nil, errorHandler: { [weak self] error in
                         DispatchQueue.main.async { self?.message = error.localizedDescription }
@@ -636,6 +631,8 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
         } catch {
             pendingStartMode = nil
             isStarting = false
+            isRecording = false
+            inputLevel = 0
             if audioEngine.isRunning { audioEngine.stop() }
             if tapInstalled { audioEngine.inputNode.removeTap(onBus: 0); tapInstalled = false }
             sendQueue.sync { audioConverter = nil }
@@ -699,15 +696,19 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
         if audioEngine.isRunning { audioEngine.stop() }
         if tapInstalled { audioEngine.inputNode.removeTap(onBus: 0); tapInstalled = false }
         sendQueue.sync { audioConverter = nil }
-        disconnectTimeout?.cancel()
-        disconnectTimeout = nil
-        cancelReminders()
-        isRecording = false
+         isRecording = false
         inputLevel = 0
         try? AVAudioSession.sharedInstance().setActive(false)
-        if notifyPhone, WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable {
-            WCSession.default.sendMessage(["type": "watch.stop", "mode": mode],
-                                          replyHandler: nil, errorHandler: nil)
+        if notifyPhone, WCSession.isSupported(), WCSession.default.activationState == .activated {
+            let session = WCSession.default
+            let stopMessage: [String: Any] = ["type": "watch.stop", "mode": mode, "stoppedAt": Date().timeIntervalSince1970]
+            if session.isReachable {
+                session.sendMessage(stopMessage, replyHandler: nil, errorHandler: { _ in
+                    session.transferUserInfo(stopMessage)
+                })
+            } else {
+                session.transferUserInfo(stopMessage)
+            }
         }
         message = "Micro arrêté"
     }
@@ -725,34 +726,18 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func didEnterBackground() {
-        inBackground = true
-        if isRecording && mode == "translate" { scheduleReminders() }
+        // Keep the active recording session independent of display state.
+        // The audio background mode is declared in the watch Info.plist.
     }
 
     func didBecomeActive() {
-        inBackground = false
-        cancelReminders()
-        if isRecording && !audioEngine.isRunning {
+        guard isRecording, !audioEngine.isRunning else { return }
+        // Only recover an existing user-requested session; never start a stopped one.
+        if mode == "translate" {
+            startAudioCapture(mode: mode)
+        } else {
             stop()
-            message = "Micro interrompu. Appuie sur LIVE pour reprendre."
-        }
-    }
-
-    private func cancelReminders() {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: reminderIDs)
-        center.removeDeliveredNotifications(withIdentifiers: reminderIDs)
-    }
-
-    private func scheduleReminders() {
-        cancelReminders()
-        for (index, seconds) in [5.0, 30.0].enumerated() {
-            let content = UNMutableNotificationContent()
-            content.title = "Translate Live"
-            content.body = index == 0 ? "Session de traduction ouverte. Touche pour vérifier le micro." : "Pense à vérifier ou arrêter la traduction."
-            content.sound = .default
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: reminderIDs[index], content: content, trigger: trigger))
+            message = "Micro interrompu. Appuie pour reprendre."
         }
     }
 
@@ -770,27 +755,31 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
             self.reachable = session.isReachable
             if !self.isRecording { self.attemptPendingStart(); return }
             guard self.isRecording else { return }
-            self.disconnectTimeout?.cancel()
-            self.disconnectTimeout = nil
             if !session.isReachable {
                 guard self.mode == "translate" else {
                     self.stop()
                     self.message = "Liaison iPhone interrompue"
                     return
                 }
-                self.message = "Traduction en pause : iPhone inaccessible"
-                let timeout = DispatchWorkItem { [weak self] in
-                    guard let self, self.isRecording, !WCSession.default.isReachable else { return }
-                    self.stop()
-                    self.message = "Liaison perdue. Appuie sur LIVE pour reprendre."
-                }
-                self.disconnectTimeout = timeout
-                DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
+                // Keep the microphone session active; only live transport may be paused.
+                self.message = "Liaison momentanément indisponible…"
             } else if self.mode == "translate" {
-                self.stop(notifyPhone: false)
-                self.start(mode: "translate")
+                // No stop/start cycle on a reachability change (e.g. wrist down/up).
+                self.message = "Micro Apple Watch actif"
+                if !self.audioEngine.isRunning { self.startAudioCapture(mode: "translate") }
             }
         }
+    }
+
+    private func applyPhoneStop(_ message: [String: Any]) {
+        if let stoppedAt = message["stoppedAt"] as? Double,
+           stoppedAt < sessionStartedAt.timeIntervalSince1970 { return }
+        stop(notifyPhone: false)
+    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard userInfo["type"] as? String == "iphone.stop" else { return }
+        DispatchQueue.main.async { self.applyPhoneStop(userInfo) }
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
@@ -799,7 +788,7 @@ final class SarahiaWatchLink: NSObject, ObservableObject, WCSessionDelegate {
             case "iphone.start":
                 self.start(mode: "translate")
             case "iphone.stop":
-                self.stop(notifyPhone: false)
+                self.applyPhoneStop(message)
             case "phone.transcript":
                 self.recognizedText = message["he"] as? String ?? ""
                 self.frenchText = message["fr"] as? String ?? ""

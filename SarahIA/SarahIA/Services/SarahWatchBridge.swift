@@ -47,8 +47,16 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func requestStop() {
-        guard WCSession.isSupported(), WCSession.default.isReachable else { return }
-        WCSession.default.sendMessage(["type": "iphone.stop"], replyHandler: nil, errorHandler: nil)
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        let session = WCSession.default
+        let message: [String: Any] = ["type": "iphone.stop", "stoppedAt": Date().timeIntervalSince1970]
+        if session.isReachable {
+            session.sendMessage(message, replyHandler: nil, errorHandler: { _ in
+                session.transferUserInfo(message)
+            })
+        } else {
+            session.transferUserInfo(message)
+        }
     }
 
     func sendTranscript(hebrew: String, french: String) {
@@ -83,6 +91,11 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
 
     func sessionWatchStateDidChange(_ session: WCSession) {
         updateStatus(session)
+    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard userInfo["type"] as? String == "watch.stop" else { return }
+        handleMessage(userInfo)
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
@@ -121,8 +134,11 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
                 guard (message["mode"] as? String) == "translate" else { return }
                 _ = self.prepareTranslation(voice: message["voice"] as? Bool ?? true)
             case "watch.stop":
-                if LiveTranslationSession.shared.microphoneSource == .watch {
-                    LiveTranslationSession.shared.stop(notifyWatch: false)
+                let live = LiveTranslationSession.shared
+                if let stoppedAt = message["stoppedAt"] as? Double,
+                   stoppedAt < live.watchSessionStartedAt.timeIntervalSince1970 { return }
+                if live.microphoneSource == .watch {
+                    live.stop(notifyWatch: false)
                 }
             default: break
             }
