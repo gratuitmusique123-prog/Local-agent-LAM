@@ -24,7 +24,7 @@ on:
 jobs:
   build:
     if: github.event_name == 'push' || inputs.confirm_release == 'yes'
-    runs-on: xcode-27
+    runs-on: macos-latest  # xcode-27 ne trouve plus de Mac depuis le build #12
     timeout-minutes: 90
     permissions:
       contents: write
@@ -32,6 +32,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Choisir le Xcode stable le plus récent
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          latest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest/Contents/Developer"; fi
+          xcodebuild -version
 
       - name: Restore missing website voice bridge before compiling
         run: |

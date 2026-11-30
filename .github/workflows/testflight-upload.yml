@@ -22,7 +22,7 @@ jobs:
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.head_branch == 'main')
-    runs-on: xcode-27
+    runs-on: macos-latest  # xcode-27 ne trouve plus de Mac depuis le build #12
     timeout-minutes: 60
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -39,6 +39,14 @@ jobs:
       GH_SOURCE_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
       REQUESTED_BUILD_NUMBER: ${{ inputs.build_number }}
     steps:
+      - name: Choisir le Xcode stable le plus récent
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          latest=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1 || true)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest/Contents/Developer"; fi
+          xcodebuild -version
+
       - name: Require actual Apple Distribution and App Store Connect credentials
         shell: bash
         run: |
