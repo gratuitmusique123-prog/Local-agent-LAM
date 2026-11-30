@@ -1,0 +1,128 @@
+name: TestFlight - activer les testeurs automatiquement
+
+# Apres chaque envoi TestFlight reussi :
+#  1. attend qu'Apple ait fini de traiter le build,
+#  2. repond "pas de chiffrement special" (conformite export),
+#  3. ajoute le build a TOUS les groupes de testeurs (internes et externes),
+#  4. soumet le build a la verification beta d'Apple pour les groupes externes.
+on:
+  workflow_run:
+    workflows: ["Local Agent LLM iPhone and Watch to TestFlight"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'Numero du build (vide = le plus recent)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-auto-testeurs
+  cancel-in-progress: false
+
+jobs:
+  distribuer:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      ASC_APP_ID: '6836798813'
+      BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - name: Installer les outils
+        run: pip install --quiet pyjwt cryptography requests
+
+      - name: Attendre Apple puis activer les testeurs
+        shell: python
+        run: |
+          import base64, os, sys, time
+          import jwt, requests
+
+          API = "https://api.appstoreconnect.apple.com/v1"
+          APP = os.environ["ASC_APP_ID"]
+          key = os.environ["ASC_KEY"].strip()
+          if "BEGIN PRIVATE KEY" not in key:
+              key = base64.b64decode(key).decode()
+
+          def headers():
+              now = int(time.time())
+              token = jwt.encode(
+                  {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 1100, "aud": "appstoreconnect-v1"},
+                  key, algorithm="ES256",
+                  headers={"kid": os.environ["ASC_KEY_ID"], "typ": "JWT"})
+              return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+          def call(method, path, **kw):
+              r = requests.request(method, API + path, headers=headers(), timeout=60, **kw)
+              return r
+
+          def find_build():
+              params = {"filter[app]": APP, "sort": "-uploadedDate", "limit": 1,
+                        "fields[builds]": "version,processingState,usesNonExemptEncryption"}
+              if os.environ.get("BUILD_NUMBER"):
+                  params["filter[version]"] = os.environ["BUILD_NUMBER"]
+              r = call("GET", "/builds", params=params)
+              r.raise_for_status()
+              data = r.json()["data"]
+              return data[0] if data else None
+
+          # 1. Attendre que le build soit traite (max ~60 min)
+          build = None
+          for i in range(120):
+              build = find_build()
+              state = build["attributes"]["processingState"] if build else "INTROUVABLE"
+              print(f"Build {build['attributes']['version'] if build else '?'} : {state}", flush=True)
+              if state == "VALID":
+                  break
+              if state in ("FAILED", "INVALID"):
+                  sys.exit(f"::error::Apple a refuse le build ({state}).")
+              time.sleep(30)
+          else:
+              sys.exit("::error::Apple n'a pas fini de traiter le build a temps.")
+
+          bid = build["id"]
+          num = build["attributes"]["version"]
+
+          # 2. Conformite chiffrement
+          if build["attributes"].get("usesNonExemptEncryption") is None:
+              r = call("PATCH", f"/builds/{bid}", json={"data": {"type": "builds", "id": bid,
+                       "attributes": {"usesNonExemptEncryption": False}}})
+              print("Chiffrement :", r.status_code, r.text[:300])
+              r.raise_for_status()
+          else:
+              print("Chiffrement deja renseigne.")
+
+          # 3. Ajouter a tous les groupes
+          r = call("GET", f"/apps/{APP}/betaGroups", params={"limit": 50})
+          r.raise_for_status()
+          externe = False
+          for g in r.json()["data"]:
+              nom = g["attributes"]["name"]
+              interne = g["attributes"].get("isInternalGroup")
+              externe = externe or not interne
+              r2 = call("POST", f"/betaGroups/{g['id']}/relationships/builds",
+                        json={"data": [{"type": "builds", "id": bid}]})
+              if r2.status_code in (200, 201, 204):
+                  print(f"Groupe {nom} : build {num} ajoute.")
+              else:
+                  # Les groupes internes en distribution automatique recoivent deja le build.
+                  print(f"Groupe {nom} : deja present ou automatique ({r2.status_code}) {r2.text[:200]}")
+
+          # 4. Verification beta Apple pour les testeurs externes
+          if externe:
+              r = call("POST", "/betaAppReviewSubmissions", json={"data": {"type": "betaAppReviewSubmissions",
+                       "relationships": {"build": {"data": {"type": "builds", "id": bid}}}}})
+              if r.status_code in (200, 201):
+                  print("Build soumis a la verification beta d'Apple.")
+              elif r.status_code == 409:
+                  print("Deja soumis ou deja approuve :", r.text[:300])
+              else:
+                  print("::warning::Soumission beta refusee :", r.status_code, r.text[:500])
+
+          print(f"Termine : build {num} distribue aux testeurs.")
