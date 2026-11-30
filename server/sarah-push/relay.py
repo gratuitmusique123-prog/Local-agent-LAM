@@ -8,7 +8,10 @@ import pathlib
 import re
 import sqlite3
 import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
+import socketio
 
 import httpx
 import jwt
@@ -72,10 +75,46 @@ def device():
         return c.execute("SELECT token, israel FROM device WHERE singleton=1").fetchone()
 
 def payload_for_alert(alert):
-    return {"aps": {"alert": {"title": "Sarah • Information Israël",
-        "body": (", ".join(alert["areas"]) + " : " + alert["title"] + ". Consulte les consignes officielles.")[:400]},
+    source = alert.get("source", "oref.org.il")
+    kind = alert.get("type", "information")
+    cities = alert["areas"]
+    title = alert["title"] or ""
+    body = (", ".join(cities) + " : " + title)[:400]
+    return {"aps": {"alert": {"title": "Local Agent · Yoan", "body": body},
         "sound": "default", "interruption-level": "active"},
-        "sarahIsraelInfo": True, "source": "oref.org.il", "alertID": alert["id"]}
+        "sarahIsraelInfo": True, "source": source, "alertID": alert["id"],
+        "areas": cities, "alertTitle": title, "instructions": alert.get("description", "")[:600],
+        "receivedAt": alert.get("receivedAt", time.time()), "alertType": kind}
+
+def payload_for_test(stamp, event_id):
+    return {"aps": {"alert": {"title": "Local Agent · TEST Yoan",
+        "body": "SIMULATION / TEST / תרגיל בלבד — Netanya. Aucun danger réel / No real danger."},
+        "sound": "default", "interruption-level": "active"},
+        "yoanSimulation": True, "alertID": event_id, "scheduledAt": stamp, "source": "remote-test"}
+
+def parse_siren_event(row, now):
+    if not isinstance(row, dict) or row.get("isTest") is True:
+        return None
+    kind = row.get("type")
+    allowed = {"missiles", "general", "hostileAircraftIntrusion", "earthQuake", "radiologicalEvent", "tsunami", "hazardousMaterials", "terroristInfiltration", "newsFlash", "endAlert"}
+    cities = row.get("cities")
+    identity = row.get("id")
+    stamp = row.get("receivedAt")
+    if kind not in allowed or not isinstance(cities, list) or not cities or not all(isinstance(x, str) and x.strip() for x in cities) or not isinstance(identity, str) or not identity or not isinstance(stamp, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return None
+        timestamp = dt.timestamp()
+    except ValueError:
+        return None
+    if not -15 <= now - timestamp <= 120:
+        return None
+    return {"id": identity, "type": kind, "areas": list(dict.fromkeys(cities)),
+            "title": row.get("title") if isinstance(row.get("title"), str) else "",
+            "description": row.get("instructions") if isinstance(row.get("instructions"), str) else "",
+            "receivedAt": timestamp, "source": "Pikoud HaOref via Siren"}
 
 def payload_for_watch(now):
     return {"aps": {"alert": {"title": "Sarah • Translate Live",
@@ -132,9 +171,58 @@ async def monitor():
                 health.update(feed="unavailable")
             await asyncio.sleep(10)
 
+async def monitor_siren():
+    key = os.environ.get("SIREN_API_KEY", "")
+    if not key:
+        health.update(feed="siren_key_missing")
+        return
+    sio = socketio.AsyncClient(reconnection=False, logger=False, engineio_logger=False)
+
+    @sio.event
+    async def connect():
+        health.update(feed="siren_connected", last_success=time.time())
+
+    @sio.event
+    async def disconnect(*args):
+        health.update(feed="siren_disconnected")
+
+    @sio.on("alert")
+    async def on_alert(rows):
+        if not isinstance(rows, list):
+            return
+        health.update(feed="siren_connected", last_success=time.time())
+        for row in rows:
+            alert = parse_siren_event(row, time.time())
+            if not alert:
+                continue
+            current = device()
+            if not current or not current[1]:
+                continue
+            with db() as c:
+                known = c.execute("SELECT 1 FROM seen WHERE id=?", (alert["id"],)).fetchone()
+            if not known and await push(current[0], payload_for_alert(alert), alert["id"]):
+                with db() as c:
+                    c.execute("INSERT OR IGNORE INTO seen VALUES (?,?)", (alert["id"], time.time()))
+                    c.execute("DELETE FROM seen WHERE ts < ?", (time.time()-7*86400,))
+
+    delay = 5
+    while True:
+        try:
+            await sio.connect("https://api.siren.co.il", auth={"apiKey": key}, transports=["websocket"], wait_timeout=12)
+            delay = 5
+            await sio.wait()
+        except asyncio.CancelledError:
+            if sio.connected:
+                await sio.disconnect()
+            raise
+        except Exception:
+            health.update(feed="siren_unavailable")
+        await asyncio.sleep(delay)
+        delay = min(300, delay * 2)
+
 @asynccontextmanager
 async def lifespan(app):
-    task = asyncio.create_task(monitor())
+    task = asyncio.create_task(monitor_siren() if os.environ.get("SARAH_ALERT_PROVIDER") == "siren" else monitor())
     try:
         yield
     finally:
@@ -172,3 +260,34 @@ async def watch_start(authorization: str = Header(default="")):
 async def status(authorization: str = Header(default="")):
     authorize(authorization)
     return {**health, "registered": bool(device()), "not_official": True}
+
+
+# Explicit opt-in test, separate from the real feed and with ordinary interruption level.
+pending_test = None
+last_test = 0.0
+test_lock = asyncio.Lock()
+
+@app.post("/v1/test-alert")
+async def schedule_test(authorization: str = Header(default="")):
+    global pending_test, last_test
+    authorize(authorization)
+    async with test_lock:
+        current = device()
+        if not current:
+            raise HTTPException(409, "iPhone not enrolled")
+        now = time.time()
+        if now - last_test < 120 or (pending_test and not pending_test.done()):
+            raise HTTPException(429, "Wait before requesting another test")
+        token = current[0]
+        event_id = "test-" + str(uuid.uuid4())
+        async def deliver():
+            await asyncio.sleep(60)
+            enrolled = device()
+            if enrolled and enrolled[0] == token:
+                try:
+                    health["last_test_accepted_by_apns"] = bool(await push(token, payload_for_test(time.time(), event_id), "yoan-test", ttl=60))
+                except Exception:
+                    health["last_test_accepted_by_apns"] = False
+        last_test = now
+        pending_test = asyncio.create_task(deliver())
+        return {"scheduled": True, "delaySeconds": 60, "test": True}

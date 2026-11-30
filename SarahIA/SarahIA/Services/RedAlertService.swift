@@ -119,11 +119,13 @@ public final class RedAlertService: NSObject {
                 onNewAlertDetected?(alert)
                 if isMonitoring && UserDefaults.standard.bool(forKey: "sarahIsraelAlertsEnabled") {
                     let content = UNMutableNotificationContent()
-                    content.title = "Sarah • Information Israël"
+                    content.title = "Local Agent · Yoan"
                     content.body = alert.formattedCities + " : " + alert.title + ". Consulte les consignes officielles du Pikoud HaOref."
                     content.sound = .default
                     content.interruptionLevel = .active
-                    content.userInfo = ["sarahIsraelInfo": true, "source": "oref.org.il", "alertID": alert.id]
+                    content.userInfo = ["sarahIsraelInfo": true, "source": "oref.org.il", "alertID": alert.id,
+                                        "areas": alert.cities, "alertTitle": alert.title, "instructions": alert.description,
+                                        "receivedAt": alert.timestamp.timeIntervalSince1970, "alertType": "information"]
                     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "oref-" + alert.id, content: content, trigger: nil))
                 }
             }

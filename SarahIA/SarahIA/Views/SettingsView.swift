@@ -2088,6 +2088,8 @@ private struct SarahIsraelAlertSettingsView: View {
     @ObservedObject private var relay = SarahPushRelayClient.shared
     @State private var relayURL = SarahPushRelayClient.shared.serverURL
     @State private var relaySecret = ""
+    @AppStorage("yoanSelectedZone") private var zone = ""
+    @State private var testStatus = ""
     var body: some View {
         Form {
             Section("Alertes complémentaires") {
@@ -2106,6 +2108,27 @@ private struct SarahIsraelAlertSettingsView: View {
                     RedAlertService.shared.getSecurityStatusSummary { status = $0 }
                 }
                 if !status.isEmpty { Text(status).font(.footnote) }
+            }
+            Section(YoanWords.pick("Test sécurité intérieure Israël", "Israel safety test", "בדיקת התרעות פיקוד העורף")) {
+                Button(YoanWords.pick("Test sécurité intérieure Israël", "Test Israel safety notification", "בדיקת התרעות פיקוד העורף")) {
+                    YoanAlertPresenter.scheduleTest { testStatus = $0 }
+                }
+                Button(YoanWords.pick("Annuler le test local", "Cancel local test", "בטל בדיקה מקומית")) {
+                    YoanAlertPresenter.cancelLocalTest()
+                    testStatus = YoanWords.pick("Test local annulé.", "Local test cancelled.", "הבדיקה המקומית בוטלה.")
+                }
+                if relay.registered {
+                    Button(YoanWords.pick("Tester le push distant (60 s)", "Test remote push (60 s)", "בדיקת התראת שרת (60 שניות)")) {
+                        relay.scheduleRemoteAlertTest { testStatus = $0 }
+                    }
+                }
+                Text(YoanWords.pick("Simulation uniquement. Verrouille ton téléphone après avoir lancé le test. Touche la notification pour voir les écrans de Yoan.", "Simulation only. Lock your phone after starting the test. Tap the notification to see Yoan's screens.", "תרגיל בלבד. נעלו את הטלפון לאחר הפעלת הבדיקה. לחצו על ההתראה לצפייה במסכים.")).font(.footnote)
+                if !testStatus.isEmpty { Text(testStatus).font(.footnote) }
+            }
+            Section(YoanWords.pick("Ma zone d’alerte", "My alert zone", "אזור ההתרעה שלי")) {
+                TextField("Nom officiel de la zone (ex. נתניה)", text: $zone)
+                    .autocorrectionDisabled()
+                Text("Nom exact de la zone du Pikoud HaOref. Toutes les villes restent suivies. La localisation automatique n’est pas encore validée.").font(.footnote)
             }
             Section("Notifications push · configuration unique") {
                 TextField("https://ton-relais.example", text: $relayURL)

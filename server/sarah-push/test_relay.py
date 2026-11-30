@@ -1,7 +1,8 @@
 import json
 import time
 import unittest
-from relay import parse_feed, payload_for_alert, payload_for_watch
+from relay import parse_feed, payload_for_alert, payload_for_watch, payload_for_test, parse_siren_event
+from datetime import datetime, timezone
 
 class FeedTests(unittest.TestCase):
     def setUp(self):
@@ -27,8 +28,24 @@ class FeedTests(unittest.TestCase):
             parse_feed(json.dumps(dict(self.row, alertStartTime=self.now-3600)).encode(), self.now)
     def test_payloads_do_not_impersonate(self):
         alert = parse_feed(json.dumps(self.row).encode(), self.now)[0]
-        self.assertIn("Sarah", payload_for_alert(alert)["aps"]["alert"]["title"])
+        self.assertIn("Yoan", payload_for_alert(alert)["aps"]["alert"]["title"])
         self.assertNotEqual(payload_for_alert(alert)["aps"]["interruption-level"], "critical")
         self.assertTrue(payload_for_watch(self.now)["watchTranslation"])
+    def test_siren_and_isolated_test(self):
+        row = {"type":"missiles","id":"fixture-siren","cities":["Example locality"],
+               "title":"fixture","instructions":"fixture only","receivedAt":datetime.fromtimestamp(self.now, timezone.utc).isoformat()}
+        alert = parse_siren_event(row, self.now)
+        self.assertIsNotNone(alert)
+        self.assertEqual(payload_for_alert(alert)["areas"], ["Example locality"])
+        self.assertIsNone(parse_siren_event(dict(row, isTest=True), self.now))
+        self.assertIsNone(parse_siren_event(dict(row, type="missilesDrill"), self.now))
+        self.assertIsNone(parse_siren_event(row, self.now+200))
+        clear = parse_siren_event(dict(row, type="endAlert"), self.now)
+        self.assertEqual(clear["type"], "endAlert")
+        payload = payload_for_test(self.now, "test-fixture")
+        self.assertTrue(payload["yoanSimulation"])
+        self.assertNotIn("sarahIsraelInfo", payload)
+        self.assertEqual(payload["aps"]["interruption-level"], "active")
+
 if __name__ == "__main__":
     unittest.main()
