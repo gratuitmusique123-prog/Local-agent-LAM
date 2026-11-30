@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import AVFoundation
+import Combine
 
 /// Translate Live : maquette iPhone paysage validée (FR en haut, HE en bas).
 @available(iOS 16.2, *)
@@ -9,6 +11,13 @@ public struct LiveTranslationView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
     @State private var showKeyboardNotice = false
+    private enum AudioChoice { case watch, headphones }
+    @State private var choice: AudioChoice?
+    @State private var showTranscript = false
+    @State private var watchRequested = false
+    @State private var textOnly = false
+    @State private var headphonesMode = false
+    private let devicePoll = Timer.publish(every: 0.6, on: .main, in: .common).autoconnect()
 
     public init() {}
 
@@ -23,6 +32,7 @@ public struct LiveTranslationView: View {
     public var body: some View {
         GeometryReader { geometry in
             let landscape = geometry.size.width > geometry.size.height
+            if showTranscript || session.isActive {
             VStack(spacing: 0) {
                 header.frame(height: landscape ? 42 : 58)
                 VStack(spacing: 0) {
@@ -41,14 +51,27 @@ public struct LiveTranslationView: View {
             }
             .padding(.horizontal, landscape ? 9 : 12)
             .background(Color.black.ignoresSafeArea())
+            } else {
+                deviceMenu(height: geometry.size.height)
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear {
             SarahTranslationOrientation.setLive(true)
-            session.start()
+            if session.isActive { showTranscript = true }
+        }
+        .onReceive(devicePoll) { _ in
+            if !showTranscript { checkDevices() }
+            if headphonesMode && session.isActive && session.languagePair.isVoiceEnabled && !LiveTranslationSession.headphonesConnected {
+                session.toggleVoice()
+                session.setWatchError("Écouteurs déconnectés : texte uniquement.")
+            }
+        }
+        .onChange(of: session.isActive) { active in
+            if active { showTranscript = true }
         }
         .onDisappear {
-            session.stop()
+            if session.microphoneSource != .watch { session.stop() }
             SarahTranslationOrientation.setLive(false)
         }
         .sheet(isPresented: $showSettings) {
@@ -59,9 +82,11 @@ public struct LiveTranslationView: View {
                                    ? (watch.isWatchReachable ? "Connectée" : "Non joignable")
                                    : "Non détectée")
                     LabeledContent("Reconnaissance", value: session.recognitionModeLabel)
+                    if !textOnly {
                     Toggle("Lire le français", isOn: Binding(
                         get: { session.languagePair.isVoiceEnabled },
                         set: { _ in session.toggleVoice() }))
+                    }
                     Button("Inverser les langues") { session.swapLanguages() }
                     Button("Effacer la transcription") { session.clearTranscript() }
                 }
@@ -77,6 +102,156 @@ public struct LiveTranslationView: View {
         } message: {
             Text("La saisie clavier arrive dans une prochaine version.")
         }
+    }
+
+
+    private func checkDevices() {
+        guard !session.isActive else { showTranscript = true; return }
+        switch choice {
+        case .watch:
+            if watch.isWatchInstalled && watch.isWatchReachable && !watchRequested {
+                watchRequested = SarahWatchBridge.shared.requestStart()
+            }
+        case .headphones:
+            if LiveTranslationSession.headphonesConnected {
+                headphonesMode = true
+                showTranscript = true
+                session.startPhone(voiceEnabled: true, headphonesOnly: true)
+            }
+        case nil: break
+        }
+    }
+
+    private func startTextOnly() {
+        choice = nil
+        if watchRequested { SarahWatchBridge.shared.requestStop() }
+        watchRequested = false
+        textOnly = true
+        headphonesMode = false
+        showTranscript = true
+        session.startPhone(voiceEnabled: false)
+    }
+
+    private func deviceMenu(height: CGFloat) -> some View {
+        let compact = height < 350
+        return VStack(spacing: compact ? 7 : 12) {
+            HStack(spacing: 9) {
+                Button {
+                    if watchRequested { SarahWatchBridge.shared.requestStop() }
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 36)
+                }
+                Spacer()
+                Image(systemName: "waveform").foregroundStyle(.cyan)
+                Text("Sarah").font(.system(size: 24, weight: .bold))
+                Text("Translate Live").font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.cyan).padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Capsule().strokeBorder(.blue.opacity(0.7)))
+                Spacer()
+                Color.clear.frame(width: 44, height: 1)
+            }
+            Text("Comment voulez-vous écouter la traduction ?")
+                .font(.system(size: compact ? 20 : 25, weight: .bold))
+                .lineLimit(1).minimumScaleFactor(0.65)
+            if let choice {
+                VStack(spacing: 8) {
+                    deviceIllustration(choice).frame(height: compact ? 70 : 94)
+                    ProgressView().tint(.cyan)
+                    Text(choice == .watch ? "Recherche de votre Apple Watch…" : "Recherche de vos écouteurs…")
+                        .font(.headline)
+                    Text(choice == .watch ? "Ouvrez Sarah sur la montre." : "Connectez vos écouteurs dans les réglages Bluetooth.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button("Changer d’appareil") {
+                        if watchRequested { SarahWatchBridge.shared.requestStop() }
+                        self.choice = nil
+                        watchRequested = false
+                    }.buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HStack(spacing: 18) {
+                    deviceCard(.watch, title: "Apple Watch", subtitle: "Micro et contrôle depuis la montre")
+                    Image(systemName: "waveform").font(.system(size: 24, weight: .bold)).foregroundStyle(.cyan)
+                    deviceCard(.headphones, title: "Écouteurs", subtitle: "Écouter la traduction dans vos écouteurs")
+                }.frame(maxHeight: .infinity)
+            }
+            Button(action: startTextOnly) {
+                Label("Plus tard", systemImage: "clock")
+                    .font(.system(size: 19, weight: .bold))
+                    .frame(maxWidth: 350, minHeight: 44)
+                    .background(Capsule().fill(LinearGradient(colors: [.blue.opacity(0.7), .indigo], startPoint: .leading, endPoint: .trailing)))
+                    .overlay(Capsule().strokeBorder(.purple.opacity(0.8), lineWidth: 1.5))
+            }.buttonStyle(.plain)
+            .accessibilityHint("Traduction en texte uniquement, sans voix")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
+        .foregroundStyle(.white)
+        .background {
+            RadialGradient(colors: [Color(red: 0.06, green: 0.15, blue: 0.36), Color(red: 0.01, green: 0.025, blue: 0.07)], center: .bottom, startRadius: 0, endRadius: 450)
+                .ignoresSafeArea()
+        }
+    }
+
+    private func deviceCard(_ device: AudioChoice, title: String, subtitle: String) -> some View {
+        Button {
+            HapticService.shared.buttonTap()
+            choice = device
+            watchRequested = false
+            checkDevices()
+        } label: {
+            VStack(spacing: 5) {
+                deviceIllustration(device).frame(maxHeight: 108)
+                Text(title).font(.system(size: 22, weight: .bold))
+                Text(subtitle).font(.system(size: 13)).foregroundStyle(.white.opacity(0.8))
+                    .multilineTextAlignment(.center).lineLimit(2)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 22).fill(LinearGradient(colors: [Color(red: 0.02, green: 0.07, blue: 0.16), Color(red: 0.04, green: 0.14, blue: 0.33)], startPoint: .top, endPoint: .bottom)))
+            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(LinearGradient(colors: [.cyan, .blue], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2))
+        }.buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    // Native SwiftUI vector illustrations, no raster images or screenshots.
+    private func deviceIllustration(_ device: AudioChoice) -> some View {
+        GeometryReader { geo in
+            let scale = min(geo.size.width / 140, geo.size.height / 115)
+            ZStack {
+                if device == .watch {
+                    RoundedRectangle(cornerRadius: 13).fill(LinearGradient(colors: [.indigo, .gray.opacity(0.6), .indigo], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: 43, height: 112)
+                    RoundedRectangle(cornerRadius: 22).fill(LinearGradient(colors: [.white, .gray, .white.opacity(0.8)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 74, height: 83)
+                    RoundedRectangle(cornerRadius: 19).fill(.black).frame(width: 66, height: 75)
+                    VStack(spacing: 6) {
+                        Text("10:15").font(.system(size: 19, weight: .medium, design: .rounded))
+                        Image(systemName: "waveform").font(.system(size: 24)).foregroundStyle(.cyan).shadow(color: .blue, radius: 5)
+                    }
+                    Capsule().fill(.gray).frame(width: 7, height: 18).offset(x: 39, y: -16)
+                } else {
+                    RoundedRectangle(cornerRadius: 25).fill(LinearGradient(colors: [.white, Color(white: 0.78)], startPoint: .top, endPoint: .bottom))
+                        .frame(width: 115, height: 50).offset(y: -24)
+                    RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.78)).frame(width: 106, height: 41).offset(y: -24)
+                    ForEach(0..<2) { index in
+                        ZStack {
+                            Capsule().fill(.white).frame(width: 13, height: 43).offset(y: 13)
+                            Ellipse().fill(LinearGradient(colors: [.white, Color(white: 0.83)], startPoint: .topLeading, endPoint: .bottomTrailing)).frame(width: 36, height: 28)
+                            Capsule().fill(.black).frame(width: 12, height: 4).offset(x: index == 0 ? 5 : -5, y: -5)
+                        }.rotationEffect(.degrees(index == 0 ? -25 : 25))
+                            .offset(x: index == 0 ? -25 : 25, y: -13)
+                    }
+                    RoundedRectangle(cornerRadius: 25).fill(LinearGradient(colors: [.white, Color(white: 0.88), Color(white: 0.73)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 118, height: 55).offset(y: 23)
+                    Circle().fill(.green).frame(width: 3, height: 3).offset(y: 20)
+                }
+            }
+            .frame(width: 140, height: 115)
+            .scaleEffect(scale)
+            .frame(width: geo.size.width, height: geo.size.height)
+        }.accessibilityHidden(true)
     }
 
     private var header: some View {
@@ -163,12 +338,14 @@ public struct LiveTranslationView: View {
                     .shadow(color: .blue.opacity(0.7), radius: 8)
             }
             Spacer()
-            Button { session.toggleVoice() } label: {
+            Button { if !textOnly { session.toggleVoice() } } label: {
                 Image(systemName: session.languagePair.isVoiceEnabled
                       ? "speaker.wave.2.fill" : "speaker.slash.fill")
                     .frame(width: 38, height: 38)
                     .background(Circle().fill(.white.opacity(0.12)))
             }
+            .disabled(textOnly)
+            .opacity(textOnly ? 0.45 : 1)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10)

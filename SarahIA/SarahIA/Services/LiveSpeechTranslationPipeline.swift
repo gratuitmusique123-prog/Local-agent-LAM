@@ -697,7 +697,9 @@ public final class LiveSpeechTranslationPipeline: NSObject, SFSpeechRecognizerDe
     // MARK: - Synthèse vocale
 
     private func speak(_ text: String, language: String) {
-        guard !text.isEmpty, text != "…" else {
+        guard currentLanguagePair.isVoiceEnabled,
+              (!LiveTranslationSession.shared.headphonesOnly || LiveTranslationSession.headphonesConnected),
+              !text.isEmpty, text != "…" else {
             resumeListening()
             return
         }

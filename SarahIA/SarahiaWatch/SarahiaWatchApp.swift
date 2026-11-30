@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import AVFoundation
 import WatchConnectivity
 import UserNotifications
@@ -200,127 +201,55 @@ private struct WatchListeningView: View {
 
     private var translatePanel: some View {
         GeometryReader { geo in
-            let compact = geo.size.width < 170 || geo.size.height < 210
-            let diameter = min(92.0, max(54.0, min(geo.size.width * 0.46, geo.size.height * 0.37)))
-            ScrollView {
-                VStack(spacing: compact ? 4 : 6) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "globe").foregroundStyle(.cyan)
-                        Text("Translate").foregroundColor(.white) + Text(" Live").foregroundColor(.cyan)
-                    }
-                    .font(.system(size: compact ? 14 : 16, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    HStack(spacing: 4) {
-                        languagePill("🇮🇱", "Hébreu")
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.cyan)
-                        languagePill("🇫🇷", "Français")
-                    }
-                    ReactiveListeningOrb(level: link.inputLevel,
-                                         listening: link.isRecording && link.activeMode == "translate")
-                        .frame(width: diameter, height: diameter)
-                        .padding(.vertical, 3)
-                    HStack(spacing: 4) {
-                        Image(systemName: "waveform").foregroundStyle(.cyan)
-                        Text(link.isStarting ? "Connexion iPhone…" : (!link.reachable ? "iPhone indisponible" : (link.isRecording ? "J’écoute…" : "Prêt à écouter")))
-                            .foregroundStyle(link.reachable ? Color.white : Color.orange)
-                        Image(systemName: "waveform").foregroundStyle(.cyan)
-                    }
-                    .font(.system(size: compact ? 10 : 12, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    VStack(spacing: 4) {
-                        Text(link.frenchText.isEmpty ? "La traduction apparaît ici" : link.frenchText)
-                            .font(.system(size: compact ? 12 : 14, weight: .semibold))
-                            .foregroundStyle(link.frenchText.isEmpty ? Color.secondary : Color.white)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity)
-                        if !link.recognizedText.isEmpty {
-                            Divider().overlay(Color.cyan.opacity(0.25))
-                            Text(link.recognizedText)
-                                .font(.system(size: compact ? 11 : 13))
-                                .foregroundStyle(.cyan)
-                                .lineLimit(2)
-                                .environment(\.layoutDirection, .rightToLeft)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(6)
-                    .background {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(LinearGradient(colors: [Color(red: 0.06, green: 0.16, blue: 0.34), Color(red: 0.02, green: 0.04, blue: 0.12)], startPoint: .top, endPoint: .bottom))
-                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.cyan.opacity(0.45), lineWidth: 0.8) }
-                    }
-                    if !link.isRecording && link.message != "Prêt à écouter" && link.message != "Micro arrêté" {
-                        Text(link.message).font(.system(size: 10)).foregroundStyle(.orange).multilineTextAlignment(.center)
-                    }
-                    HStack(spacing: 2) {
-                        Button { showTranscript = true } label: {
-                            Image(systemName: "text.alignleft").font(.system(size: 15, weight: .medium))
-                                .frame(width: 34, height: 34)
-                                .background(Color(red: 0.06, green: 0.12, blue: 0.25), in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Afficher la traduction complète")
-                        Spacer(minLength: 0)
-                        Button {
-                            if link.isRecording || link.isStarting { link.stop() }
-                            else { link.start(mode: "translate") }
-                        } label: {
-                            VStack(spacing: 1) {
-                                Image(systemName: (link.isRecording || link.isStarting) ? "stop.fill" : "mic.fill")
-                                    .font(.system(size: link.isRecording ? 18 : 15, weight: .semibold))
-                                if !link.isRecording {
-                                    Text("LIVE").font(.system(size: 8, weight: .bold))
-                                }
-                            }
-                                .frame(width: 46, height: 46)
-                                .background {
-                                    Circle().fill(LinearGradient(colors: link.isRecording ? [.red, Color(red: 0.62, green: 0.02, blue: 0.1)] : [.cyan, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                        .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
-                                        .shadow(color: .cyan.opacity(0.6), radius: 5)
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(link.isRecording ? "STOP" : "LIVE : démarrer le micro")
-                        Spacer(minLength: 0)
-                        Button { link.togglePhoneVoice() } label: {
-                            Image(systemName: link.phoneVoiceEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                                .font(.system(size: 15, weight: .medium))
-                                .frame(width: 34, height: 34)
-                                .background(Color(red: 0.06, green: 0.12, blue: 0.25), in: Circle())
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!link.reachable)
-                        .accessibilityLabel(link.phoneVoiceEnabled ? "Couper la voix sur iPhone" : "Activer la voix sur iPhone")
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
+            let active = link.isRecording && link.activeMode == "translate"
+            let busy = active || link.isStarting
+            let diameter = max(36, min(76, min(geo.size.width * 0.48, geo.size.height - 98)))
+            VStack(spacing: 4) {
+                HStack(spacing: 3) {
+                    Image(systemName: "waveform").foregroundStyle(.cyan)
+                    Text("Translate").foregroundColor(.white) + Text(" Live").foregroundColor(.cyan)
                 }
-                .padding(.horizontal, 3)
-                .padding(.bottom, 3)
+                .font(.system(size: 14, weight: .bold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                ZStack {
+                    ReactiveListeningOrb(level: link.inputLevel, listening: active)
+                    if active {
+                        Image(systemName: "mic.fill").font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
+                    }
+                }
+                .frame(width: diameter, height: diameter)
+                .accessibilityLabel(active ? "Micro actif" : "Micro arrêté")
+                HStack(spacing: 4) {
+                    Text("🇮🇱 Hébreu")
+                    Image(systemName: "arrow.right").font(.system(size: 9))
+                    Text("🇫🇷 Français")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.09)))
+                Button {
+                    if busy { link.stop() } else { link.start(mode: "translate") }
+                    WKInterfaceDevice.current().play(busy ? .stop : .start)
+                } label: {
+                    Image(systemName: busy ? "stop.fill" : "mic.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color(red: 0.03, green: 0.07, blue: 0.19)))
+                        .overlay(Circle().strokeBorder(LinearGradient(colors: [.cyan, .blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2.5))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(busy ? "Arrêter la traduction" : "Démarrer la traduction")
+                if link.isStarting || !link.reachable {
+                    Text(link.isStarting ? "Connexion…" : "iPhone indisponible")
+                        .font(.system(size: 9)).foregroundStyle(.orange).lineLimit(1)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(.black)
-        .sheet(isPresented: $showTranscript) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    Text("Traduction").font(.headline)
-                    Text(link.frenchText.isEmpty ? "Aucune traduction" : link.frenchText)
-                    if !link.recognizedText.isEmpty {
-                        Divider()
-                        Text(link.recognizedText).foregroundStyle(.cyan)
-                            .environment(\.layoutDirection, .rightToLeft)
-                    }
-                }.frame(maxWidth: .infinity).padding(5)
-            }
-        }
     }
 
     private func languagePill(_ flag: String, _ language: String) -> some View {

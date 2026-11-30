@@ -19,6 +19,12 @@ public final class LiveTranslationSession: ObservableObject {
     @Published public private(set) var lastError: String?
 
     private let audioEngine = AVAudioEngine()
+    private(set) var headphonesOnly = false
+    static var headphonesConnected: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType)
+        }
+    }
     private let pipeline = LiveSpeechTranslationPipeline.shared
     // Conserver de longs sous-titres TV sans perdre chaque phrase précédente.
     private let maxItems = 600
@@ -51,17 +57,21 @@ public final class LiveTranslationSession: ObservableObject {
 
     // MARK: - Démarrage / arrêt
 
-    public func start() {
+    public func start() { startPhone(voiceEnabled: languagePair.isVoiceEnabled, preferWatch: true) }
+
+    public func startPhone(voiceEnabled: Bool, preferWatch: Bool = false, headphonesOnly: Bool = false) {
         guard !isActive && !isStarting else { return }
         // Si l'app Watch est installée, la montre est prioritaire.
         // Si elle n'est pas joignable, ne pas activer le micro iPhone en secret.
-        if SarahWatchBridge.shared.watchInstalledNow {
+        if preferWatch && SarahWatchBridge.shared.watchInstalledNow {
             if !SarahWatchBridge.shared.requestStart() {
                 lastError = "Apple Watch détectée mais non joignable. Ouvre Sarahia sur la montre et garde l’iPhone actif."
             }
             return
         }
         microphoneSource = .iphone
+        self.headphonesOnly = headphonesOnly
+        languagePair.isVoiceEnabled = voiceEnabled
         isStarting = true
         startupEpoch &+= 1
         let epoch = startupEpoch
@@ -85,6 +95,10 @@ public final class LiveTranslationSession: ObservableObject {
                 return
             }
             self.configureAudioSession()
+            if self.headphonesOnly && !Self.headphonesConnected {
+                self.languagePair.isVoiceEnabled = false
+                self.lastError = "Écouteurs déconnectés : traduction en texte uniquement."
+            }
             guard self.startAudioEngine() else { return }
             self.pipeline.startPipeline(with: self.languagePair)
             self.isActive = true
@@ -101,6 +115,7 @@ public final class LiveTranslationSession: ObservableObject {
         isStarting = false
         lastError = nil
         microphoneSource = .watch
+        headphonesOnly = false
         watchSessionStartedAt = Date()
         isMuted = false
         muteLock.lock()
@@ -194,6 +209,10 @@ public final class LiveTranslationSession: ObservableObject {
 
     public func toggleVoice() {
         HapticService.shared.buttonTap()
+        if headphonesOnly && !Self.headphonesConnected && !languagePair.isVoiceEnabled {
+            lastError = "Connectez vos écouteurs pour activer le son."
+            return
+        }
         languagePair.isVoiceEnabled.toggle()
         pipeline.updateLanguagePair(languagePair)
     }
@@ -256,11 +275,11 @@ public final class LiveTranslationSession: ObservableObject {
             // HFP permet le micro des écouteurs ; A2DP permet la lecture de la
             // traduction dans les écouteurs avec le micro de l'iPhone.
             // Ce sont des routes iOS standards, pas une API AirPods privée.
-            let hasAirPods = AirPodsTranslationSupport.connectedName != nil
+            let hasAirPods = AirPodsTranslationSupport.connectedName != nil || headphonesOnly
             try session.setCategory(
                 .playAndRecord,
                 mode: .voiceChat,
-                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+                options: headphonesOnly ? [.allowBluetooth, .allowBluetoothA2DP] : [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             )
             // 20 ms : limite les réveils CPU et la chauffe sans dégrader les voix parlées.
             try session.setPreferredIOBufferDuration(0.02)
