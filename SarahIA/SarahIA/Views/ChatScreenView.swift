@@ -184,6 +184,9 @@ public struct ChatScreenView: View {
             }
         }
         .onAppear {
+            if LiveTranslationSession.shared.isActive && LiveTranslationSession.shared.microphoneSource == .watch && !isShowingLiveTranslation {
+                presentContinuousTranslation()
+            }
             lastDetectedAirPods = nil
             refreshAirPodsTranslationOffer(allowOffer: true)
         }

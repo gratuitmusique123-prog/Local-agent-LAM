@@ -2,6 +2,8 @@ import Foundation
 import AVFoundation
 import Combine
 import WatchConnectivity
+import UIKit
+import UserNotifications
 
 /// Pont WatchConnectivity pour Sarahia Watch 1.0.0.
 /// Le micro de l'iPhone n'est jamais ouvert quand la montre est la source.
@@ -10,6 +12,8 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
 
     @Published private(set) var isWatchInstalled = false
     @Published private(set) var isWatchReachable = false
+
+    private var lastLaunchNotice: Date?
 
     private override init() {
         super.init()
@@ -87,6 +91,12 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any],
                  replyHandler: @escaping ([String: Any]) -> Void) {
+        if message["type"] as? String == "watch.start", message["mode"] as? String == "translate" {
+            DispatchQueue.main.async {
+                replyHandler(self.prepareTranslation(voice: message["voice"] as? Bool ?? true))
+            }
+            return
+        }
         if message["type"] as? String == "watch.voice", let enabled = message["enabled"] as? Bool {
             DispatchQueue.main.async {
                 let live = LiveTranslationSession.shared
@@ -109,17 +119,10 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
                 // Le mode vocal de la Watch a une UI dédiée mais son dialogue
                 // avec le LLM n'est pas encore branché dans ce premier prototype.
                 guard (message["mode"] as? String) == "translate" else { return }
-                let live = LiveTranslationSession.shared
-                live.setLanguages(LiveLanguagePair(sourceLanguage: "he",
-                                                    targetLanguage: "fr",
-                                                    isVoiceEnabled: message["voice"] as? Bool ?? true))
-                live.startFromWatch()
-                self.sendStatus("Micro Apple Watch connecté · parle en hébreu")
-                NotificationCenter.default.post(name: .sarahPresentLiveTranslation,
-                                                object: nil)
+                _ = self.prepareTranslation(voice: message["voice"] as? Bool ?? true)
             case "watch.stop":
                 if LiveTranslationSession.shared.microphoneSource == .watch {
-                    LiveTranslationSession.shared.stop()
+                    LiveTranslationSession.shared.stop(notifyWatch: false)
                 }
             default: break
             }
@@ -137,6 +140,54 @@ final class SarahWatchBridge: NSObject, ObservableObject, WCSessionDelegate {
         guard messageData.count > 4,
               messageData.prefix(4).elementsEqual([0x53, 0x41, 0x52, 0x31]),
               (messageData.count - 4) % 2 == 0 else { return }
-        LiveTranslationSession.shared.ingestWatchPCM(messageData)
+        DispatchQueue.main.async {
+            LiveTranslationSession.shared.ingestWatchPCM(messageData)
+        }
+    }
+
+    func session(_ session: WCSession, didReceiveMessageData messageData: Data,
+                 replyHandler: @escaping (Data) -> Void) {
+        guard messageData.count > 4, messageData.count <= 65_536,
+              messageData.prefix(4).elementsEqual([0x53, 0x41, 0x52, 0x31]),
+              (messageData.count - 4) % 2 == 0 else {
+            replyHandler(Data())
+            return
+        }
+        DispatchQueue.main.async {
+            LiveTranslationSession.shared.ingestWatchPCM(messageData)
+            replyHandler(Data([1]))
+        }
+    }
+
+    private func prepareTranslation(voice: Bool) -> [String: Any] {
+        let live = LiveTranslationSession.shared
+        if live.isActive && live.microphoneSource == .watch { return ["ready": true] }
+        // iOS may wake the receiver in the background without permitting
+        // a long-running transcription session. Request foreground if needed.
+        guard UIApplication.shared.applicationState == .active else {
+            if lastLaunchNotice.map({ Date().timeIntervalSince($0) > 45 }) ?? true {
+                lastLaunchNotice = Date()
+                let content = UNMutableNotificationContent()
+                content.title = "Translate Live"
+                content.body = "Apple Watch : hébreu → français. Touchez pour démarrer la traduction."
+                content.sound = .default
+                content.userInfo = ["watchTranslation": true]
+                UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: "watch-translation-start", content: content, trigger: nil),
+                    withCompletionHandler: nil)
+            }
+            return ["ready": false, "text": "Ouvre la notification sur l’iPhone."]
+        }
+        if live.isActive && live.microphoneSource != .watch {
+            live.stop(notifyWatch: false)
+        }
+        live.setLanguages(LiveLanguagePair(sourceLanguage: "he", targetLanguage: "fr", isVoiceEnabled: voice))
+        live.startFromWatch()
+        guard live.isActive && live.microphoneSource == .watch else {
+            return ["ready": false, "text": "Moteur indisponible. Réessaie."]
+        }
+        lastLaunchNotice = nil
+        NotificationCenter.default.post(name: .sarahPresentLiveTranslation, object: nil)
+        return ["ready": true]
     }
 }

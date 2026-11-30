@@ -152,13 +152,15 @@ public final class LiveTranslationSession: ObservableObject {
         }
     }
 
-    public func stop() {
+    public func stop() { stop(notifyWatch: true) }
+
+    public func stop(notifyWatch: Bool) {
         startupEpoch &+= 1
         isStarting = false
         guard isActive else { return }
         pipeline.stopPipeline()
         if microphoneSource == .watch {
-            SarahWatchBridge.shared.requestStop()
+            if notifyWatch { SarahWatchBridge.shared.requestStop() }
         } else {
             stopAudioEngine()
         }

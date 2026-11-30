@@ -153,6 +153,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         SessionTimeoutManager.shared.checkAndResetSessionIfNeeded()
+        NotificationService.shared.requestPermission()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
