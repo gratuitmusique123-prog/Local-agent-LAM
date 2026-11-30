@@ -461,7 +461,7 @@ public final class WhisperService: ObservableObject {
                 for index in 0..<count {
                     if let cText = whisper_full_get_segment_text(context, index) {
                         let text = String(cString: cText).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !text.isEmpty && !whisperIsNonSpeechAnnotation(text) { pieces.append(text) }
+                        if !text.isEmpty { pieces.append(text) }
                     }
                 }
             }
@@ -482,15 +482,4 @@ public final class WhisperService: ObservableObject {
             }
         }
     }
-}
-
-/// Whisper décrit parfois un bruit au lieu de transcrire une parole :
-/// « *musique de la chanson* », « [Musique] », « (rires) », « ♪ … ♪ ».
-/// Ces segments ne sont pas des paroles et ne doivent jamais être envoyés.
-func whisperIsNonSpeechAnnotation(_ segment: String) -> Bool {
-    let text = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let first = text.first, let last = text.last, text.count >= 2 else { return false }
-    let pairs: [Character: Character] = ["*": "*", "[": "]", "(": ")", "♪": "♪", "♫": "♫"]
-    if let closing = pairs[first], last == closing { return true }
-    return text.allSatisfy { "♪♫ .".contains($0) }
 }

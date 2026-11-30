@@ -969,7 +969,7 @@ final class LiveWhisperTranscriber {
             for index in 0..<count {
                 if let cText = whisper_full_get_segment_text(context, index) {
                     let text = String(cString: cText).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty && !whisperIsNonSpeechAnnotation(text) { pieces.append(text) }
+                    if !text.isEmpty { pieces.append(text) }
                 }
             }
         }

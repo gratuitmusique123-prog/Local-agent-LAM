@@ -83,6 +83,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         NotificationService.shared.clearBadge()
+        let info = response.notification.request.content.userInfo
+        DispatchQueue.main.async { SarahWatchBridge.shared.resumeTranslationFromNotification(info) }
         completionHandler()
     }
 
@@ -149,11 +151,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let url = connectionOptions.urlContexts.first?.url {
             AppDelegate.handleDeepLink(url)
         }
+        if let response = connectionOptions.notificationResponse {
+            SarahWatchBridge.shared.resumeTranslationFromNotification(response.notification.request.content.userInfo)
+        }
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         SessionTimeoutManager.shared.checkAndResetSessionIfNeeded()
         NotificationService.shared.requestPermission()
+        SarahWatchBridge.shared.resumePendingNotification()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

@@ -57,7 +57,18 @@ public final class LiveTranslationSession: ObservableObject {
 
     // MARK: - Démarrage / arrêt
 
-    public func start() { startPhone(voiceEnabled: languagePair.isVoiceEnabled, preferWatch: false) }
+    public func start() {
+        guard !isActive && !isStarting else { return }
+        // 1110 layout, but absence of a reachable Watch must not block the phone microphone.
+        if SarahWatchBridge.shared.isWatchReachable && SarahWatchBridge.shared.requestStart() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, !self.isActive, !self.isStarting else { return }
+                self.startPhone(voiceEnabled: self.languagePair.isVoiceEnabled)
+            }
+        } else {
+            startPhone(voiceEnabled: languagePair.isVoiceEnabled)
+        }
+    }
 
     public func startPhone(voiceEnabled: Bool, preferWatch: Bool = false, headphonesOnly: Bool = false) {
         guard !isActive && !isStarting else { return }
