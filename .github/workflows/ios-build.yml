@@ -1,4 +1,5 @@
 name: iOS 27 Local AI Build
+# Rebuild requested 2026-12-01: current iPhone and Watch source, unchanged.
 run-name: iOS 27 Local AI (Build #${{ github.run_number }})
 
 # Only the newest source revision may publish the canonical SarahIA.ipa.
